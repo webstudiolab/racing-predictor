@@ -1,0 +1,14 @@
+data/
+models/
+.env
+*.parquet
+*.pkl
+rpscrape/
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.streamlit/secrets.toml
+*.egg-info/
+.DS_Store

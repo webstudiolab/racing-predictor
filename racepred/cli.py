@@ -1,0 +1,129 @@
+"""Command line interface (spec section 12). `--force` skips the clock gate."""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+from typing import Annotated
+
+import typer
+
+from racepred.config import load_dotenv
+
+app = typer.Typer(add_completion=False, no_args_is_help=True, help="Racing Predictor")
+
+
+def _storage():
+    from racepred.storage import get_storage
+
+    return get_storage()
+
+
+def _date(s: str | None) -> dt.date | None:
+    return dt.date.fromisoformat(s) if s else None
+
+
+@app.callback()
+def _main() -> None:
+    load_dotenv()
+
+
+@app.command()
+def probe() -> None:
+    """Run the build probes (13.1) and write results to DECISIONS.md and state/sources.json."""
+    from racepred.sources.probe import run_probes
+
+    for line in run_probes(_storage()):
+        typer.echo(line)
+
+
+@app.command()
+def daily(
+    force: Annotated[bool, typer.Option("--force", help="Skip the clock gate")] = False,
+    date: Annotated[str | None, typer.Option("--date", help="YYYY-MM-DD")] = None,
+) -> None:
+    """Ingest results, settle, ingest cards, build features, predict (11.3)."""
+    from racepred.pipeline.jobs import run_daily
+
+    typer.echo(json.dumps(run_daily(_storage(), force=force, date=_date(date)), default=str))
+
+
+@app.command("refresh-prices")
+def refresh_prices(force: Annotated[bool, typer.Option("--force")] = False) -> None:
+    """Fetch prices for races starting soon and re-predict them."""
+    from racepred.pipeline.refresh_prices import run_refresh
+
+    typer.echo(json.dumps(run_refresh(_storage(), force=force), default=str))
+
+
+@app.command("backfill-chunk")
+def backfill_chunk(
+    force: Annotated[
+        bool, typer.Option("--force", help="Accepted for workflow_dispatch; backfill has no clock gate")
+    ] = False,
+    max_minutes: Annotated[float | None, typer.Option("--max-minutes")] = None,
+) -> None:
+    """Scrape the next month of history (newest first), resumable."""
+    from racepred.pipeline.backfill import run_backfill_chunk
+
+    typer.echo(json.dumps(run_backfill_chunk(_storage(), max_minutes=max_minutes), default=str))
+
+
+@app.command("backfill-range")
+def backfill_range(
+    start: Annotated[str, typer.Option("--start")],
+    end: Annotated[str, typer.Option("--end")],
+) -> None:
+    """Manual backfill of a date range (inclusive)."""
+    from racepred.pipeline.backfill import run_backfill_range
+
+    typer.echo(
+        json.dumps(
+            run_backfill_range(_storage(), dt.date.fromisoformat(start), dt.date.fromisoformat(end)),
+            default=str,
+        )
+    )
+
+
+@app.command()
+def retrain(
+    full: Annotated[bool, typer.Option("--full")] = False,
+    force: Annotated[bool, typer.Option("--force")] = False,
+    provisional: Annotated[
+        bool, typer.Option("--provisional", help="Train a provisional model on the history available")
+    ] = False,
+) -> None:
+    """Rebuild features, walk forward, fit Stage A and B, apply the replacement rule."""
+    from racepred.pipeline.jobs import run_retrain
+
+    typer.echo(
+        json.dumps(run_retrain(_storage(), full=full, force=force, provisional=provisional), default=str)
+    )
+
+
+@app.command()
+def predict(date: Annotated[str, typer.Option("--date")]) -> None:
+    """Predict a past or present date with the current models."""
+    from racepred.pipeline.jobs import run_predict_date
+
+    typer.echo(json.dumps(run_predict_date(_storage(), dt.date.fromisoformat(date)), default=str))
+
+
+@app.command()
+def tick() -> None:
+    """Mac mode: daily, refresh-prices, retrain, then one 10 minute backfill chunk, each only if due."""
+    from racepred.pipeline.jobs import run_tick
+
+    typer.echo(json.dumps(run_tick(_storage()), default=str))
+
+
+@app.command()
+def status() -> None:
+    """Print source status, last runs, backfill progress and bucket size."""
+    from racepred.status import status_summary
+
+    typer.echo(json.dumps(status_summary(_storage()), indent=2, default=str))
+
+
+if __name__ == "__main__":
+    app()
