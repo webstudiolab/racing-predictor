@@ -57,7 +57,7 @@ def prepare_frame(races: pd.DataFrame, runners: pd.DataFrame) -> pd.DataFrame:
     F["r_field_size"] = F.groupby("race_id")["horse_id"].transform("count")
     pos = pd.to_numeric(F["position"], errors="coerce")
     fs = F["r_field_size"].astype(float)
-    finished = F["status"] == "finished"
+    finished = (F["status"].astype("string") == "finished").fillna(False).astype(bool)
     form = np.where(fs <= 1, 1.0, 1 - (pos - 1) / (fs - 1).where(fs > 1))
     F["form"] = np.where(finished, form, 0.0)
     F["form"] = F["form"].where(F["has_result"])
