@@ -2,25 +2,9 @@ from __future__ import annotations
 
 import datetime as dt
 
-import pytest
-
-from racepred.pipeline.ingest_results import ingest_results
-from racepred.pipeline.jobs import run_daily, run_predict_date, run_retrain
+from racepred.pipeline.jobs import run_daily, run_predict_date
 from racepred.sources.fake import FakeScraper
-
-START = dt.date(2026, 8, 1)
-N_DAYS = 56
-
-
-@pytest.fixture(scope="module")
-def trained(tmp_path_factory):
-    from racepred.storage.local import LocalStorage
-
-    s = LocalStorage(tmp_path_factory.mktemp("e2e") / "data")
-    days = [START + dt.timedelta(days=i) for i in range(N_DAYS)]
-    ingest_results(s, days, FakeScraper(), bsp_fetcher=None)
-    res = run_retrain(s, provisional=True)
-    return s, res
+from tests.conftest import N_DAYS, START
 
 
 def test_provisional_models(trained):
