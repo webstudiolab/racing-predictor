@@ -44,7 +44,7 @@ def test_refresh_asks_racing_post_for_due_races_only(trained):
     class Recording(FakeScraper):
         asked: list[int] = []
 
-        def racecards_json(self, date):
+        def racecards_json(self, date, regions=None):
             raise AssertionError("a refresh must not fetch the whole day's cards")
 
         def racecards_due_json(self, date, race_ids):

@@ -329,8 +329,16 @@ class FakeScraper:
         self.last_requests = 1 + n
         return json.dumps(out).encode("utf-8")
 
-    def racecards_json(self, date: dt.date) -> bytes:
-        return self._cards_json(date)
+    def racecards_json(self, date: dt.date, regions: list[str] | None = None) -> bytes:
+        """The fake card, for the given countries only; counts requests as the real one would."""
+        import json
+
+        full = json.loads(self._cards_json(date))
+        if regions is not None:
+            keep = {r.upper() for r in regions}
+            full = {k: v for k, v in full.items() if k.upper() in keep}
+        self.last_requests = 1 + sum(len(o) for c in full.values() for o in c.values())
+        return json.dumps(full).encode("utf-8")
 
     def _cards_json(self, date: dt.date) -> bytes:
         out: dict = {}

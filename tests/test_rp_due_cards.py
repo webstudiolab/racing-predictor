@@ -10,7 +10,7 @@ import sys
 
 import pytest
 
-from racepred.sources.rp_due_cards import filter_meetings
+from racepred.sources.rp_due_cards import filter_meetings, filter_regions
 from racepred.sources.rpscrape_runner import RPSCRAPE_DIR
 
 SCRIPTS = RPSCRAPE_DIR / "scripts"
@@ -85,4 +85,31 @@ def test_requests_per_refresh_whole_day_vs_due_only(monkeypatch, capsys):
     racecards.scrape_racecards(filter_meetings(ms, {900001, 900010}), date, cfg, after)
     assert len(after.urls) == 1 + 2
     assert all("/900001/" in u or "/900010/" in u for u in after.urls[1:])
+    sys.modules.pop("racecards", None)
+
+
+def test_filter_regions_keeps_gb_and_ire_meetings_only():
+    m = meetings_like_20_december() + [{"venueCountryCode": "IRE", "venueUid": 5, "races": [{"raceId": 1}]}]
+    out = filter_regions(m, {"gb", "ire"})
+    assert [x["venueCountryCode"] for x in out] == ["GB", "GB", "IRE"]
+
+
+@pytest.mark.skipif(not (SCRIPTS / "racecards.py").exists(), reason="rpscrape checkout absent")
+def test_requests_for_morning_cards_whole_day_vs_gb_ire(monkeypatch):
+    monkeypatch.syspath_prepend(str(SCRIPTS))
+    monkeypatch.chdir(SCRIPTS)
+    import racecards  # rpscrape's own module
+
+    cfg = {"data_collection": {"fetch_profiles": False, "fetch_stats": False}}
+    date = "2026-12-20"
+
+    before = CountingClient(meetings_like_20_december())
+    racecards.scrape_racecards(racecards.get_meetings(before, [date]).get(date, []), date, cfg, before)
+    assert len(before.urls) == 1 + 28
+
+    # After: meetings list + the 16 GB races; Hong Kong and Japan are never asked for.
+    after = CountingClient(meetings_like_20_december())
+    ms = filter_regions(racecards.get_meetings(after, [date]).get(date, []), {"gb", "ire"})
+    racecards.scrape_racecards(ms, date, cfg, after)
+    assert len(after.urls) == 1 + 16
     sys.modules.pop("racecards", None)

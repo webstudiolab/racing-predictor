@@ -719,7 +719,7 @@ jobs:
 **`daily`** (only when `is_daily_due`):
 1. Ingest results for the last 3 London dates (covers late corrections and missed days) for GB and IRE. Upsert.
 2. Settle paper bets for those dates (section 6.7).
-3. Ingest today's racecards. Store morning prices from the card if present.
+3. Ingest today's racecards for the `regions_collect` countries only (GB and IRE): one meetings request plus one page per GB or IRE race, through `sources/rp_due_cards.py --regions gb,ire`, so foreign races are never fetched. Record the request count. Store morning prices from the card if present.
 4. Build today's features.
 5. Predict with the current models. Write predictions with `run_kind = morning`.
 6. Append a run row. On any source failure update `state/sources.json`.

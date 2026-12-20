@@ -25,9 +25,10 @@ def ingest_cards(storage: Storage, day: dt.date, scraper: Scraper) -> dict:
     """Store cards for `day`. Live dates come from rpscrape racecards; past dates are rebuilt from results."""
     regions = [r.upper() for r in cfg("regions_collect")]
     source = "rpscrape_card"
+    rp_requests = None
     if day >= london_date():
         try:
-            data = scraper.racecards_json(day)
+            data = scraper.racecards_json(day, regions)
         except ScrapeError as e:
             record_source(
                 storage, "rpscrape_card", ok=False, error=str(e), counts_for_block=e.kind == "blocked"
@@ -37,9 +38,10 @@ def ingest_cards(storage: Storage, day: dt.date, scraper: Scraper) -> dict:
 
                 pause_backfill(storage, str(e))
             raise
+        rp_requests = getattr(scraper, "last_requests", None)
         storage.write_bytes(f"raw/racecards/{day.isoformat()}.json.gz", gzip.compress(data, mtime=0))
         races, runners = parse_racecards(data, regions)
-        record_source(storage, "rpscrape_card", ok=True)
+        record_source(storage, "rpscrape_card", ok=True, rp_requests=rp_requests)
     else:
         hr, hu = load_results(storage, day, day)
         if hr.empty:
@@ -64,7 +66,7 @@ def ingest_cards(storage: Storage, day: dt.date, scraper: Scraper) -> dict:
             }
         )
         storage.write_parquet(price_snapshot_key(day, captured), conform(snap, PRICE_COLS))
-    return {"races": len(races), "runners": len(runners), "source": source}
+    return {"races": len(races), "runners": len(runners), "source": source, "rp_requests": rp_requests}
 
 
 def fill_card_sex(storage: Storage, runners: pd.DataFrame, day: dt.date) -> pd.DataFrame:

@@ -172,7 +172,7 @@ def test_card_block_pauses_backfill(storage, monkeypatch):
     from racepred.pipeline import ingest_cards as ic
 
     class CardBlocked(FakeScraper):
-        def racecards_json(self, date):
+        def racecards_json(self, date, regions=None):
             raise ScrapeError("status: 406", "blocked")
 
     monkeypatch.setattr(ic, "london_date", lambda *a: dt.date(2026, 11, 15))
@@ -192,3 +192,20 @@ def test_progress_counts_days_and_shows_pause(storage, short_history):
     bf.backfill_chunk(storage, scraper=BlockedOn(dt.date(2026, 10, 3)), now=NOW + 2 * H)
     p = bf.backfill_progress(storage, now=NOW + 3 * H)
     assert p["completed_days"] == 2 and p["pause"]["blocked_day"] == "2026-10-03"
+
+
+def test_morning_cards_ask_for_gb_and_ire_only(storage, monkeypatch):
+    from racepred.pipeline import ingest_cards as ic
+
+    asked: list = []
+
+    class Recording(FakeScraper):
+        def racecards_json(self, date, regions=None):
+            asked.append(regions)
+            return super().racecards_json(date, regions)
+
+    day = dt.date(2026, 11, 15)
+    monkeypatch.setattr(ic, "london_date", lambda *a: day)
+    res = ic.ingest_cards(storage, day, Recording())
+    assert asked == [["GB", "IRE"]]
+    assert res["races"] > 0 and res["rp_requests"] == 1 + res["races"]

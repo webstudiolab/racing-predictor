@@ -59,14 +59,17 @@ def probe_c(storage: Storage, lines: list[str]) -> None:
     day = dt.date.today()
     lines.append(f"### Probe C, racecards ({day.isoformat()})")
     try:
-        data = RpscrapeScraper(timeout_s=2400).racecards_json(day)
+        regions = [r.upper() for r in cfg("regions_collect")]
+        scraper = RpscrapeScraper(timeout_s=2400)
+        data = scraper.racecards_json(day, regions)
         obj = json.loads(data)
         sample = next(iter(next(iter(next(iter(obj.values())).values())).values()))
         lines.append(f"- Output path: `{RPSCRAPE_DIR}/racecards/{day.isoformat()}.json`")
         lines.append(f"- Race fields: `{','.join(sorted(k for k in sample if k != 'runners'))}`")
         if sample.get("runners"):
             lines.append(f"- Runner fields: `{','.join(sorted(sample['runners'][0]))}`")
-        races, runners = parse_racecards(data, [r.upper() for r in cfg("regions_collect")])
+        races, runners = parse_racecards(data, regions)
+        lines.append(f"- Racing Post requests: {scraper.last_requests} (GB/IRE meetings only)")
         populated = runners["morning_price"].notna().mean() if len(runners) else 0
         lines.append(
             f"- GB/IRE races {len(races)}, runners {len(runners)}; forecasted_odds populated for {populated:.0%}"

@@ -1,12 +1,13 @@
-"""Racecards for chosen races only, using rpscrape's own functions (run with cwd = rpscrape/scripts).
+"""Racecards for chosen races or countries only, using rpscrape's own functions (cwd = rpscrape/scripts).
 
-rpscrape's racecards.py command line can only fetch a whole day (every race worldwide). Its functions
-take the meeting list, so this script fetches the day's meeting list once, keeps only the races asked
-for, and passes them to rpscrape's scrape_racecards with rpscrape's own client, pacing and parser.
+rpscrape's racecards.py command line fetches a whole day, or a single country. Its functions take the
+meeting list, so this script fetches the day's meeting list once, keeps only the meetings in the
+countries asked for and, with --races, only the races asked for, and passes them to rpscrape's
+scrape_racecards with rpscrape's own client, pacing and parser.
 
 Prints RACEPRED_REQUESTS=<n>, the number of Racing Post requests made, whatever the outcome.
 
-Usage: python rp_due_cards.py --date YYYY-MM-DD --races 123,456 --out /path/file.json
+Usage: python rp_due_cards.py --date YYYY-MM-DD [--races 123,456] [--regions gb,ire] --out /path/file.json
 """
 
 from __future__ import annotations
@@ -27,13 +28,18 @@ def filter_meetings(meetings: list[dict], race_ids: set[int]) -> list[dict]:
     return out
 
 
+def filter_regions(meetings: list[dict], regions: set[str]) -> list[dict]:
+    """Meetings whose venue country is in `regions` (case ignored, as rpscrape's own --region)."""
+    return [m for m in meetings if str(m.get("venueCountryCode", "")).lower() in regions]
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--date", required=True)
-    ap.add_argument("--races", required=True)
+    ap.add_argument("--races", default=None)
+    ap.add_argument("--regions", default=None)
     ap.add_argument("--out", required=True)
     args = ap.parse_args()
-    race_ids = {int(x) for x in args.races.split(",") if x.strip()}
 
     from orjson import dumps
     from racecards import get_meetings, load_field_config, scrape_racecards
@@ -51,7 +57,11 @@ def main() -> None:
     client.get = counting_get  # type: ignore[method-assign]
     try:
         meetings = get_meetings(client, [args.date]).get(args.date, [])
-        wanted = filter_meetings(meetings, race_ids)
+        wanted = meetings
+        if args.regions:
+            wanted = filter_regions(wanted, {x.strip().lower() for x in args.regions.split(",") if x.strip()})
+        if args.races is not None:
+            wanted = filter_meetings(wanted, {int(x) for x in args.races.split(",") if x.strip()})
         cards = scrape_racecards(wanted, args.date, load_field_config(), client) if wanted else {}
         with open(args.out, "wb") as fh:
             fh.write(dumps(cards))
