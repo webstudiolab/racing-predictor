@@ -1,18 +1,18 @@
-"""Backfill engine (spec 11.3): one calendar month per run, newest first, resumable by day."""
+"""Backfill engine (spec 11.3): at most `days_per_run` days per run, newest month first, resumable by day,
+paused for `block_pause_hours` after any block."""
 
 from __future__ import annotations
 
 import datetime as dt
 import time
 
-from racepred.clock import london_date
+from racepred.clock import london_date, now_utc
 from racepred.config import cfg
 from racepred.pipeline.ingest_results import ingest_results
+from racepred.pipeline.pause import STATE_KEY, active_pause, with_stored_pause
 from racepred.sources.rpscrape_runner import Scraper, get_scraper
 from racepred.status import read_runs, recorded_run
 from racepred.storage import Storage
-
-STATE_KEY = "state/backfill.json"
 
 
 def _month_str(d: dt.date) -> str:
@@ -45,31 +45,61 @@ def _first_daily_month(storage: Storage) -> str:
     return _month_str(london_date())
 
 
+def _month_end(m: str) -> dt.date:
+    return _month_days(m)[-1]
+
+
 def read_state(storage: Storage) -> dict:
-    state = storage.read_json(STATE_KEY)
-    if state is None:
-        state = {
-            "next_month": _prev_month(_first_daily_month(storage)),
-            "done": False,
-            "completed_months": [],
-            "failures": {},
-            "resume_day": None,
-        }
+    state = storage.read_json(STATE_KEY) or {}
+    if "next_month" not in state:
+        first = _prev_month(_first_daily_month(storage))
+        state["next_month"] = first
+        state.setdefault("start_month", first)
+    state.setdefault("start_month", max([state["next_month"], *state.get("completed_months", [])]))
+    state.setdefault("done", False)
+    state.setdefault("completed_months", [])
+    state.setdefault("failures", {})
     state.setdefault("resume_day", None)
+    state.setdefault("last_run_utc", None)
     return state
 
 
-def backfill_progress(storage: Storage) -> dict:
-    state = storage.read_json(STATE_KEY) or {}
+def _save(storage: Storage, state: dict) -> None:
+    storage.write_json(STATE_KEY, with_stored_pause(storage, state))
+
+
+def runs_per_day() -> float:
+    return 24.0 / float(cfg("backfill", "min_hours_between_runs"))
+
+
+def backfill_progress(storage: Storage, now: dt.datetime | None = None) -> dict:
+    """Days collected out of the days from history_start to the month before the first daily run."""
+    raw = storage.read_json(STATE_KEY) or {}
+    state = read_state(storage)
     start = dt.date.fromisoformat(cfg("history_start"))
-    total = (london_date().year - start.year) * 12 + london_date().month - start.month
-    done = len(state.get("completed_months", []))
+    last = _month_end(state["start_month"])
+    total = max((last - start).days + 1, 1)
+    done_days = sum(len(_month_days(m)) for m in state["completed_months"] if m >= _month_str(start))
+    if state.get("resume_day") and not state["done"]:
+        done_days += (
+            dt.date.fromisoformat(state["resume_day"]) - dt.date.fromisoformat(state["next_month"] + "-01")
+        ).days
+    done_days = total if state["done"] else min(done_days, total)
+    per_day = int(cfg("backfill", "days_per_run")) * runs_per_day()
+    remaining = total - done_days
     return {
-        "completed": done,
-        "total": max(total, 1),
-        "next_month": state.get("next_month"),
-        "done": bool(state.get("done")),
+        "started": bool(raw),
+        "completed_days": done_days,
+        "total_days": total,
+        "completed": len(state["completed_months"]),
+        "next_month": state["next_month"],
+        "resume_day": state.get("resume_day"),
+        "done": bool(state["done"]),
         "failures": state.get("failures", {}),
+        "last_run_utc": state.get("last_run_utc"),
+        "days_per_day": per_day,
+        "days_to_finish": None if state["done"] else round(remaining / per_day, 1),
+        "pause": active_pause(storage, now),
     }
 
 
@@ -78,68 +108,98 @@ def backfill_chunk(
     scraper: Scraper | None = None,
     max_minutes: float | None = None,
     clock=time.monotonic,
+    force: bool = False,
+    now: dt.datetime | None = None,
 ) -> dict:
+    """Scrape at most `days_per_run` days of history, newest month first, resumable by day.
+
+    Not while a block pause is in force (`force` does not lift it). Without `force`, not within
+    `min_hours_between_runs` of the last run, so Mac mode's 15 minute tick asks no more often than
+    the GitHub schedule.
+    """
+    now = now or now_utc()
     state = read_state(storage)
     if state.get("done"):
         return {"status": "skipped", "message": "backfill done"}
+    pause = active_pause(storage, now)
+    if pause:
+        return {
+            "status": "paused",
+            "message": f"paused after a block until {pause['paused_until_utc']}",
+            **pause,
+        }
+    gap = dt.timedelta(hours=float(cfg("backfill", "min_hours_between_runs")))
+    if (
+        not force
+        and state.get("last_run_utc")
+        and now - dt.datetime.fromisoformat(state["last_run_utc"]) < gap
+    ):
+        return {"status": "skipped", "message": f"last run {state['last_run_utc']}, next after {gap}"}
     scraper = scraper or get_scraper()
     max_s = 60 * float(max_minutes if max_minutes is not None else cfg("backfill", "max_runtime_minutes"))
-    history_start = dt.date.fromisoformat(cfg("history_start"))
-    stop_month = _prev_month(_month_str(history_start))
+    limit = int(cfg("backfill", "days_per_run"))
+    stop_month = _prev_month(_month_str(dt.date.fromisoformat(cfg("history_start"))))
+    yesterday = london_date(now) - dt.timedelta(days=1)
     t0 = clock()
-    month = state["next_month"]
-    days = _month_days(month, upto=london_date() - dt.timedelta(days=1))
-    if state.get("resume_day"):
-        resume = dt.date.fromisoformat(state["resume_day"])
-        days = [d for d in days if d >= resume]
-    rows = 0
-    completed_month = True
-    for day in days:
-        if clock() - t0 >= max_s:
-            state["resume_day"] = day.isoformat()
-            completed_month = False
-            break
-        res = ingest_results(storage, [day], scraper)
-        rows += res["runners"]
-        if not res.get("blocked"):
-            state.pop("stopped_blocked_utc", None)
-        if res.get("blocked"):
-            state["resume_day"] = day.isoformat()
-            state["stopped_blocked_utc"] = dt.datetime.now(dt.UTC).isoformat()
-            completed_month = False
-            break
-        if res["failures"]:
-            state["failures"][day.isoformat()] = res["failures"]
+    state["last_run_utc"] = now.isoformat()
+    rows, scraped, blocked = 0, [], False
+    months_done: list[str] = []
+    while not state["done"] and len(scraped) < limit and not blocked:
+        month = state["next_month"]
+        days = _month_days(month, upto=yesterday)
+        if state.get("resume_day"):
+            days = [d for d in days if d >= dt.date.fromisoformat(state["resume_day"])]
+        for day in days:
+            if len(scraped) >= limit or clock() - t0 >= max_s:
+                state["resume_day"] = day.isoformat()
+                break
+            res = ingest_results(storage, [day], scraper)
+            rows += res["runners"]
+            if res.get("blocked"):
+                # Resume from the blocked day once the pause (set by ingest_results) has ended.
+                state["resume_day"] = day.isoformat()
+                blocked = True
+                break
+            scraped.append(day.isoformat())
+            if res["failures"]:
+                state["failures"][day.isoformat()] = res["failures"]
+            else:
+                state["failures"].pop(day.isoformat(), None)
+            state["resume_day"] = (day + dt.timedelta(days=1)).isoformat()
+            _save(storage, state)
         else:
-            state["failures"].pop(day.isoformat(), None)
-        state["resume_day"] = (day + dt.timedelta(days=1)).isoformat()
-        storage.write_json(STATE_KEY, state)
-    if completed_month:
-        if month not in state["completed_months"]:
-            state["completed_months"].append(month)
-        state["next_month"] = _prev_month(month)
-        state["resume_day"] = None
-        if state["next_month"] == stop_month:
-            state["done"] = True
-    storage.write_json(STATE_KEY, state)
+            if month not in state["completed_months"]:
+                state["completed_months"].append(month)
+            months_done.append(month)
+            state["next_month"] = _prev_month(month)
+            state["resume_day"] = None
+            if state["next_month"] == stop_month:
+                state["done"] = True
+            continue
+        break
+    _save(storage, state)
     out = {
-        "status": "blocked" if state.get("stopped_blocked_utc") and not completed_month else "ok",
-        "month": month,
-        "month_complete": completed_month,
+        "status": "blocked" if blocked else "ok",
+        "days": scraped,
+        "months_completed": months_done,
+        "next_month": state["next_month"],
+        "resume_day": state.get("resume_day"),
         "runners": rows,
         "done": state["done"],
     }
+    if blocked:
+        out["pause"] = active_pause(storage, now_utc())
     if state["done"]:
         out["retrain"] = "triggered"
     return out
 
 
 def run_backfill_chunk(
-    storage: Storage, max_minutes: float | None = None, scraper: Scraper | None = None
+    storage: Storage, max_minutes: float | None = None, scraper: Scraper | None = None, force: bool = False
 ) -> dict:
     with recorded_run(storage, "backfill-chunk") as rec:
-        res = backfill_chunk(storage, scraper=scraper, max_minutes=max_minutes)
-        rec.status = {"skipped": "skipped", "blocked": "failed"}.get(res["status"], "ok")
+        res = backfill_chunk(storage, scraper=scraper, max_minutes=max_minutes, force=force)
+        rec.status = {"skipped": "skipped", "paused": "skipped", "blocked": "failed"}.get(res["status"], "ok")
         rec.rows = int(res.get("runners", 0))
         rec.note(str(res))
     if res.get("retrain") == "triggered":
@@ -152,6 +212,13 @@ def run_backfill_chunk(
 def run_backfill_range(
     storage: Storage, start: dt.date, end: dt.date, scraper: Scraper | None = None
 ) -> dict:
+    pause = active_pause(storage)
+    if pause:
+        return {
+            "status": "paused",
+            "message": f"paused after a block until {pause['paused_until_utc']}",
+            **pause,
+        }
     scraper = scraper or get_scraper()
     timings = []
     total = {"races": 0, "runners": 0, "failures": []}
@@ -168,6 +235,7 @@ def run_backfill_range(
             total["failures"] += res["failures"]
             if res.get("blocked"):
                 total["stopped_blocked_on"] = d.isoformat()
+                total["pause"] = active_pause(storage)
                 break
             d += dt.timedelta(days=1)
         rec.rows = total["runners"]

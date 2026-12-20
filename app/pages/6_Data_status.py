@@ -12,11 +12,36 @@ from racepred.pipeline.backfill import backfill_progress  # noqa: E402
 s = ui.storage()
 prog = backfill_progress(s)
 ui.section("Backfill", "History collection")
-st.progress(
-    min(prog["completed"] / prog["total"], 1.0),
-    text=f"{prog['completed']} of {prog['total']} months complete"
-    + (" (done)" if prog["done"] else f", next {prog['next_month']}"),
+pause = prog["pause"]
+if pause:
+    blocked = (
+        f" Blocked on {pause['blocked_day']}; it resumes from that day." if pause.get("blocked_day") else ""
+    )
+    ui.banner(
+        f"Backfill paused until {ui.to_london(pause['paused_until_utc'])} after Racing Post blocked a request."
+        f"{blocked} Paused backfill is never retried sooner.",
+        "red",
+    )
+    with st.expander("Block message"):
+        st.code(pause.get("pause_reason") or "", language=None)
+if prog["done"]:
+    label = f"{prog['total_days']:,} of {prog['total_days']:,} days collected (done)"
+elif not prog["started"]:
+    label = "Not started: the first backfill run starts after the first daily run."
+else:
+    nxt = prog["resume_day"] or f"{prog['next_month']}-01"
+    label = f"{prog['completed_days']:,} of {prog['total_days']:,} days collected, next day {nxt}"
+st.progress(min(prog["completed_days"] / prog["total_days"], 1.0), text=label)
+c1, c2, c3 = st.columns(3)
+c1.metric("Last run", ui.to_london(prog["last_run_utc"]) if prog["last_run_utc"] else "never")
+c2.metric("Pace", f"{prog['days_per_day']:.0f} days a day")
+c3.metric(
+    "Time to finish",
+    "done" if prog["done"] else f"about {prog['days_to_finish']:.0f} days",
+    help="At the current pace with no pauses. Each pause adds a day.",
 )
+if prog["failures"]:
+    st.caption(f"Days with a failed region: {', '.join(sorted(prog['failures']))}")
 
 races, runners = ui.results()
 ui.section("Rows", "Rows by year")

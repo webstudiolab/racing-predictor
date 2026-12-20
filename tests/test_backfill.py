@@ -7,7 +7,12 @@ import pytest
 from racepred.config import get_config
 from racepred.data import load_results
 from racepred.pipeline import backfill as bf
+from racepred.pipeline.pause import active_pause, pause_backfill
 from racepred.sources.fake import FakeScraper
+from racepred.sources.rpscrape_runner import ScrapeError
+
+NOW = dt.datetime(2026, 11, 15, 12, 0, tzinfo=dt.UTC)
+H = dt.timedelta(hours=1)
 
 
 class FakeClock:
@@ -26,7 +31,7 @@ def short_history(monkeypatch):
     cfgd["history_start"] = "2026-09-01"
     monkeypatch.setattr("racepred.pipeline.backfill.cfg", lambda *k: _get(cfgd, k))
     monkeypatch.setattr("racepred.pipeline.ingest_results.cfg", lambda *k: _get(cfgd, k))
-    monkeypatch.setattr(bf, "london_date", lambda: dt.date(2026, 11, 15))
+    monkeypatch.setattr(bf, "london_date", lambda *a: dt.date(2026, 11, 15))
     return cfgd
 
 
@@ -36,64 +41,154 @@ def _get(d, keys):
     return d
 
 
-def test_first_run_starts_month_before_first_daily(storage, short_history):
-    st = bf.read_state(storage)
-    assert st["next_month"] == "2026-10"
-
-
-def test_resumes_mid_month_then_finishes(storage, short_history):
-    s = FakeScraper()
-    # Each clock call advances 60s; 5 minute budget stops part way through the month.
-    res = bf.backfill_chunk(storage, scraper=s, max_minutes=5, clock=FakeClock(60))
-    assert res["month"] == "2026-10" and not res["month_complete"]
-    st = storage.read_json(bf.STATE_KEY)
-    assert st["resume_day"] is not None and st["next_month"] == "2026-10"
-    resume = dt.date.fromisoformat(st["resume_day"])
-    res = bf.backfill_chunk(storage, scraper=s, max_minutes=10_000, clock=FakeClock(0))
-    assert res["month_complete"]
-    st = storage.read_json(bf.STATE_KEY)
-    assert st["next_month"] == "2026-09" and "2026-10" in st["completed_months"]
-    races, _ = load_results(storage)
-    dates = {d.date() for d in races["date"]}
-    assert dt.date(2026, 10, 1) in dates and resume in dates and dt.date(2026, 10, 31) in dates
-    res = bf.backfill_chunk(storage, scraper=s, max_minutes=10_000, clock=FakeClock(0))
-    assert res["done"] is True
-    assert bf.backfill_chunk(storage, scraper=s)["status"] == "skipped"
-
-
-class BlockedAfter(FakeScraper):
-    """Serves real days until `ok_days` region-days are done, then refuses every request."""
-
-    def __init__(self, ok_days: int) -> None:
+class Counting(FakeScraper):
+    def __init__(self) -> None:
         super().__init__()
-        self.left = ok_days
-        self.calls = 0
+        self.calls: list[tuple[dt.date, str]] = []
 
     def results_csv(self, date, region):
-        self.calls += 1
-        if self.left <= 0:
-            from racepred.sources.rpscrape_runner import ScrapeError
-
-            raise ScrapeError("blocked (status 406)", "blocked")
-        self.left -= 1
+        self.calls.append((date, region))
         return super().results_csv(date, region)
 
 
-def test_backfill_range_stops_once_source_is_blocked(storage, short_history):
-    s = BlockedAfter(ok_days=4)  # two days of GB+IRE, then refused
-    res = bf.run_backfill_range(storage, dt.date(2026, 10, 1), dt.date(2026, 10, 31), scraper=s)
-    limit = int(get_config()["scrape"]["consecutive_failures_for_block"])
-    assert s.calls == 4 + limit  # stops after N consecutive refusals, not 31 days later
-    assert res["stopped_blocked_on"] == "2026-10-03" or res["stopped_blocked_on"] == "2026-10-04"
-    assert res["runners"] > 0
+class BlockedOn(Counting):
+    """Serves every day except `blocked_day`, which Racing Post refuses (HTTP 406)."""
+
+    def __init__(self, blocked_day: dt.date) -> None:
+        super().__init__()
+        self.blocked_day = blocked_day
+
+    def results_csv(self, date, region):
+        if date == self.blocked_day:
+            self.calls.append((date, region))
+            raise ScrapeError("PersistentBlockError: blocked (status 406) for 1 attempts", "blocked")
+        return super().results_csv(date, region)
 
 
-def test_backfill_chunk_stops_on_block_and_resumes_there(storage, short_history):
-    s = BlockedAfter(ok_days=4)
-    res = bf.backfill_chunk(storage, scraper=s, max_minutes=10_000, clock=FakeClock(0))
-    assert res["status"] == "blocked" and not res["month_complete"]
+def test_first_run_starts_month_before_first_daily(storage, short_history):
+    st = bf.read_state(storage)
+    assert st["next_month"] == "2026-10" and st["start_month"] == "2026-10"
+
+
+def test_config_asks_for_two_days_and_a_day_long_pause():
+    c = get_config()
+    assert c["backfill"]["days_per_run"] == 2 and c["backfill"]["block_pause_hours"] == 24
+    assert c["history_start"] == "2021-01-01" and c["train_start"] == "2022-01-01"
+
+
+def test_two_days_per_run_then_crosses_months_and_finishes(storage, short_history):
+    s = Counting()
+    res = bf.backfill_chunk(storage, scraper=s, now=NOW)
+    assert res["days"] == ["2026-10-01", "2026-10-02"]
+    assert {d for d, _ in s.calls} == {dt.date(2026, 10, 1), dt.date(2026, 10, 2)}
+    assert storage.read_json(bf.STATE_KEY)["resume_day"] == "2026-10-03"
+    t = NOW
+    for _ in range(40):
+        t += 2 * H
+        res = bf.backfill_chunk(storage, scraper=s, now=t)
+        assert len(res.get("days", [])) <= 2
+        if res.get("done"):
+            break
+    assert res["done"] and res["retrain"] == "triggered"
+    days = {d for d, _ in s.calls}
+    assert len(days) == 61 and len(s.calls) == 61 * 2  # Sep and Oct, GB and IRE, each asked once
+    races, _ = load_results(storage)
+    assert races["date"].min().date() == dt.date(2026, 9, 1)
+    assert bf.backfill_chunk(storage, scraper=s, now=t + 2 * H)["status"] == "skipped"
+
+
+def test_month_end_run_continues_into_previous_month(storage, short_history):
+    s = Counting()
+    storage.write_json(bf.STATE_KEY, {**bf.read_state(storage), "resume_day": "2026-10-31"})
+    res = bf.backfill_chunk(storage, scraper=s, now=NOW)
+    assert res["days"] == ["2026-10-31", "2026-09-01"] and res["months_completed"] == ["2026-10"]
+
+
+def test_runs_closer_than_the_gap_are_skipped_unless_forced(storage, short_history):
+    s = Counting()
+    bf.backfill_chunk(storage, scraper=s, now=NOW)
+    res = bf.backfill_chunk(storage, scraper=s, now=NOW + 0.25 * H)  # Mac mode's next tick
+    assert res["status"] == "skipped" and len(s.calls) == 4
+    res = bf.backfill_chunk(storage, scraper=s, now=NOW + 0.25 * H, force=True)  # workflow_dispatch
+    assert res["days"] == ["2026-10-03", "2026-10-04"]
+
+
+def test_time_budget_still_stops_a_run(storage, short_history):
+    res = bf.backfill_chunk(storage, scraper=Counting(), max_minutes=1.5, clock=FakeClock(60), now=NOW)
+    assert res["days"] == ["2026-10-01"]
+
+
+def test_block_pauses_for_24_hours_then_resumes_from_blocked_day(storage, short_history):
+    s = BlockedOn(dt.date(2026, 10, 2))
+    res = bf.backfill_chunk(storage, scraper=s, now=NOW)
+    assert res["status"] == "blocked" and res["days"] == ["2026-10-01"]
+    assert s.calls[-1] == (dt.date(2026, 10, 2), "gb")  # stopped at the first refusal, IRE not asked
     st = storage.read_json(bf.STATE_KEY)
-    assert st["next_month"] == "2026-10" and st["resume_day"] in ("2026-10-03", "2026-10-04")
-    # Source recovers: the next run carries on from the blocked day and finishes the month.
-    res = bf.backfill_chunk(storage, scraper=FakeScraper(), max_minutes=10_000, clock=FakeClock(0))
-    assert res["status"] == "ok" and res["month_complete"]
+    assert st["resume_day"] == "2026-10-02" and st["blocked_day"] == "2026-10-02"
+    until = dt.datetime.fromisoformat(st["paused_until_utc"])
+    assert until - dt.datetime.fromisoformat(st["paused_at_utc"]) == 24 * H
+    n = len(s.calls)
+    for later in (NOW + 2 * H, until - dt.timedelta(minutes=1)):
+        for force in (False, True):  # --force never lifts a pause
+            res = bf.backfill_chunk(storage, scraper=s, now=later, force=force)
+            assert res["status"] == "paused"
+    assert len(s.calls) == n  # nothing asked during the pause
+    s.blocked_day = None
+    res = bf.backfill_chunk(storage, scraper=s, now=until + dt.timedelta(minutes=1))
+    assert res["status"] == "ok" and res["days"] == ["2026-10-02", "2026-10-03"]
+
+
+def test_run_records_blocked_chunk_as_failed_and_paused_as_skipped(storage, short_history):
+    from racepred.status import read_runs
+
+    bf.run_backfill_chunk(storage, scraper=BlockedOn(dt.date(2026, 10, 1)))
+    bf.run_backfill_chunk(storage, scraper=Counting())
+    runs = read_runs(storage)
+    assert runs["status"].tolist() == ["failed", "skipped"]
+    assert "paused" in runs["message"].iloc[-1]
+
+
+def test_backfill_range_stops_at_first_block_and_respects_pause(storage, short_history):
+    s = BlockedOn(dt.date(2026, 10, 3))
+    res = bf.run_backfill_range(storage, dt.date(2026, 10, 1), dt.date(2026, 10, 31), scraper=s)
+    assert res["stopped_blocked_on"] == "2026-10-03" and len(s.calls) == 5 and res["pause"]
+    s2 = Counting()
+    res = bf.run_backfill_range(storage, dt.date(2026, 10, 4), dt.date(2026, 10, 5), scraper=s2)
+    assert res["status"] == "paused" and s2.calls == []
+
+
+def test_pause_set_during_a_run_is_not_overwritten(storage, short_history):
+    class PausedMeanwhile(Counting):
+        def results_csv(self, date, region):
+            if not self.calls:  # e.g. the daily job was blocked while this chunk ran
+                pause_backfill(storage, "daily blocked", now=NOW)
+            return super().results_csv(date, region)
+
+    bf.backfill_chunk(storage, scraper=PausedMeanwhile(), now=NOW)
+    assert active_pause(storage, NOW + H)["pause_reason"] == "daily blocked"
+
+
+def test_card_block_pauses_backfill(storage, monkeypatch):
+    from racepred.pipeline import ingest_cards as ic
+
+    class CardBlocked(FakeScraper):
+        def racecards_json(self, date):
+            raise ScrapeError("status: 406", "blocked")
+
+    monkeypatch.setattr(ic, "london_date", lambda *a: dt.date(2026, 11, 15))
+    with pytest.raises(ScrapeError):
+        ic.ingest_cards(storage, dt.date(2026, 11, 15), CardBlocked())
+    assert active_pause(storage) is not None
+
+
+def test_progress_counts_days_and_shows_pause(storage, short_history):
+    p = bf.backfill_progress(storage, now=NOW)
+    assert not p["started"] and p["total_days"] == 61 and p["completed_days"] == 0
+    s = Counting()
+    bf.backfill_chunk(storage, scraper=s, now=NOW)
+    p = bf.backfill_progress(storage, now=NOW)
+    assert p["started"] and p["completed_days"] == 2 and p["pause"] is None
+    assert p["days_per_day"] == 24 and p["days_to_finish"] == pytest.approx(59 / 24, abs=0.1)
+    bf.backfill_chunk(storage, scraper=BlockedOn(dt.date(2026, 10, 3)), now=NOW + 2 * H)
+    p = bf.backfill_progress(storage, now=NOW + 3 * H)
+    assert p["completed_days"] == 2 and p["pause"]["blocked_day"] == "2026-10-03"

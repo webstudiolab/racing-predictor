@@ -24,13 +24,19 @@ class PriceProvider(ABC):
     @abstractmethod
     def get_prices(self, race_ids: list[int]) -> pd.DataFrame: ...
 
+    @property
+    def rp_requests(self) -> int | None:
+        """Racing Post requests made by the last get_prices call (0 for providers that make none)."""
+        return 0
+
     def _empty(self) -> pd.DataFrame:
         return conform(pd.DataFrame(), PRICE_COLS)
 
 
 class RpscrapeCardProvider(PriceProvider):
-    """Re-runs rpscrape's racecard script for today. At the pinned commit the only price field is
-    `forecasted_odds` (Racing Post forecast SP), so this is a forecast, not a live market price."""
+    """Racecards for the due races only (one meetings request plus one page per due race), using
+    rpscrape's own functions. At the pinned commit the only price field is `forecasted_odds`
+    (Racing Post forecast SP), so this is a forecast, not a live market price."""
 
     name = "rpscrape_card"
     live = False
@@ -39,8 +45,12 @@ class RpscrapeCardProvider(PriceProvider):
         self.scraper = scraper
         self.day = day or london_date()
 
+    @property
+    def rp_requests(self) -> int | None:
+        return getattr(self.scraper, "last_requests", None)
+
     def get_prices(self, race_ids: list[int]) -> pd.DataFrame:
-        data = self.scraper.racecards_json(self.day)
+        data = self.scraper.racecards_due_json(self.day, race_ids)
         _, runners = parse_racecards(data, [r.upper() for r in cfg("regions_collect")])
         runners = runners[runners["race_id"].isin(race_ids) & runners["morning_price"].notna()]
         if runners.empty:

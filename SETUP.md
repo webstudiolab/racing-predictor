@@ -46,7 +46,7 @@ Optional:
 4. Deploy. Then go to **Settings → Sharing**, choose **Only specific people can view this app**, and add your own email.
 
 ## 6. What to expect
-- The backfill collects history newest first, one month per run. DECISIONS.md estimates about 8 to 9 days for the full history back to 2015. That estimate will be replaced with a measured figure after the first real run.
+- The backfill collects history newest first, 2 days per run every 2 hours: about 24 days a day, so about 3 months back to 2021 if Racing Post never blocks it. After a block it pauses for 24 hours and resumes from the blocked day; the Data status page shows progress and any pause.
 - Predictions start once 24 months of history exist. Until the backfill finishes, models are marked **provisional** and their health shows amber.
 - When the backfill finishes, a full retrain runs on its own. After that, a retrain runs every Sunday night.
 - Racing Post racecards only carry a forecast price, not live odds. Unless The Racing API supplies prices, the dashboard says **No live price source**.
@@ -69,11 +69,11 @@ GitHub emails the repository owner when a scheduled workflow fails, as long as A
 python3.12 -m venv .venv && .venv/bin/pip install -r requirements.txt
 brew install libomp                                    # LightGBM on macOS
 .venv/bin/python -m racepred.cli probe                 # build probes, writes DECISIONS.md
-.venv/bin/python -m racepred.cli backfill-range --start 2026-09-01 --end 2026-11-30
+.venv/bin/python -m racepred.cli backfill-range --start 2026-11-01 --end 2026-11-02   # keep manual ranges small
 .venv/bin/python -m racepred.cli retrain --provisional
 .venv/bin/python -m racepred.cli predict --date 2026-12-18
 .venv/bin/streamlit run app/Home.py
 ```
 With no R2 keys, everything is stored under `./data`. Setting `RACEPRED_SOURCE=fake` uses synthetic data instead of Racing Post.
 
-Racing Post blocked this Mac with HTTP 406 after about 7 days of backfill (see DECISIONS.md, Phase 9). A blocked run stops by itself, and the nightly chunk resumes on the blocked day at its next run. Do not shorten rpscrape's pacing to go faster. After a parser fix, `racepred.cli reparse --start --end` rebuilds the clean tables from the stored raw files without scraping again.
+Racing Post blocked this Mac with HTTP 406 after about 7 days of backfill (see DECISIONS.md, Phase 9). A blocked run stops by itself, all backfill pauses for 24 hours (even `--force` does not lift it), and it then resumes from the blocked day. Do not shorten rpscrape's pacing or raise `days_per_run` to go faster. After a parser fix, `racepred.cli reparse --start --end` rebuilds the clean tables from the stored raw files without scraping again.

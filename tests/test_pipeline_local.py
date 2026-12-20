@@ -55,8 +55,15 @@ class BlockedScraper(FakeScraper):
 
 
 def test_blocking_flag_set_and_cleared(storage):
+    from racepred.pipeline.pause import active_pause
+
     days = [dt.date(2026, 10, d) for d in (1, 2, 3)]
-    ingest_results(storage, days, BlockedScraper(), regions=["gb"], bsp_fetcher=None)
+    res = ingest_results(storage, days, BlockedScraper(), regions=["gb"], bsp_fetcher=None)
+    # The first block stops the job and pauses backfill; the banner flag needs 3 blocked runs in a row.
+    assert res["blocked_day"] == "2026-10-01" and active_pause(storage) is not None
+    assert read_sources(storage)["rpscrape"]["blocked"] is False
+    for day in days[1:]:
+        ingest_results(storage, [day], BlockedScraper(), regions=["gb"], bsp_fetcher=None)
     assert read_sources(storage)["rpscrape"]["blocked"] is True
     ok = FakeScraper()
     ok.name = "rpscrape"

@@ -32,6 +32,10 @@ def ingest_cards(storage: Storage, day: dt.date, scraper: Scraper) -> dict:
             record_source(
                 storage, "rpscrape_card", ok=False, error=str(e), counts_for_block=e.kind == "blocked"
             )
+            if e.kind == "blocked":
+                from racepred.pipeline.pause import pause_backfill
+
+                pause_backfill(storage, str(e))
             raise
         storage.write_bytes(f"raw/racecards/{day.isoformat()}.json.gz", gzip.compress(data, mtime=0))
         races, runners = parse_racecards(data, regions)

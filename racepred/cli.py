@@ -59,14 +59,19 @@ def refresh_prices(force: Annotated[bool, typer.Option("--force")] = False) -> N
 @app.command("backfill-chunk")
 def backfill_chunk(
     force: Annotated[
-        bool, typer.Option("--force", help="Accepted for workflow_dispatch; backfill has no clock gate")
+        bool,
+        typer.Option(
+            "--force", help="Skip the gap between runs (workflow_dispatch); never lifts a block pause"
+        ),
     ] = False,
     max_minutes: Annotated[float | None, typer.Option("--max-minutes")] = None,
 ) -> None:
-    """Scrape the next month of history (newest first), resumable."""
+    """Scrape the next days of history (at most backfill.days_per_run, newest month first), resumable.
+
+    --force skips the gap between runs, never a block pause."""
     from racepred.pipeline.backfill import run_backfill_chunk
 
-    typer.echo(json.dumps(run_backfill_chunk(_storage(), max_minutes=max_minutes), default=str))
+    typer.echo(json.dumps(run_backfill_chunk(_storage(), max_minutes=max_minutes, force=force), default=str))
 
 
 @app.command("reparse")

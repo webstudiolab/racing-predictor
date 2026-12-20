@@ -1,5 +1,5 @@
-history_start: "2015-01-01"
-train_start: "2016-01-01"
+history_start: "2021-01-01"   # 2021 only warms up rolling features
+train_start: "2022-01-01"
 regions_collect: ["gb", "ire"]
 regions_predict: ["gb"]
 timezone: "Europe/London"
@@ -11,9 +11,11 @@ schedule:
   retrain_weekday: 6          # Sunday, Monday is 0
 
 backfill:
-  chunk: "month"              # one calendar month per run
-  order: "newest_first"
-  max_runtime_minutes: 300
+  order: "newest_first"       # newest month first, days in date order within a month
+  days_per_run: 2             # at most 2 racing dates (GB and IRE) per run
+  min_hours_between_runs: 2   # matches the backfill.yml schedule; also limits Mac mode's 15 minute tick
+  block_pause_hours: 24       # after any block (HTTP 406 or other), all backfill waits this long
+  max_runtime_minutes: 30
 
 scrape:
   # The repository named in SPEC.md (joenano/rpscrape) no longer exists. See DECISIONS.md.
@@ -46,7 +48,7 @@ model:
     feature_fraction: 0.8
     bagging_fraction: 0.8
     bagging_freq: 1
-  walkforward_first_test_quarter: "2021Q1"
+  walkforward_first_test_quarter: "2023Q1"   # first year after one year of training data
   health_window_months: 12
 
 value:

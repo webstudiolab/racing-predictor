@@ -30,7 +30,8 @@ from racepred.storage import Storage
 
 # ----------------------------------------------------------------------------- training
 def select_feature_params(storage: Storage) -> dict:
-    """Choose decay half life and shrinkage k once, on the first test year (2021), with the conditional logit."""
+    """Choose decay half life and shrinkage k once, on the first test year (walkforward_first_test_quarter's
+    year, 2023), with the conditional logit."""
     best, best_ll = None, np.inf
     year = int(str(cfg("model", "walkforward_first_test_quarter"))[:4])
     for hl, k in itertools.product(

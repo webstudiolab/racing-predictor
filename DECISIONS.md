@@ -25,7 +25,7 @@ Probe outcomes are recorded below; the block between the PROBES markers is rewri
 
 ## Workflows
 
-- **workflow_dispatch passes `--force`** (owner's instruction): every workflow command adds `--force` when `github.event_name == 'workflow_dispatch'`, so manual runs skip the clock gate. `backfill-chunk` accepts `--force` (it has no gate) so the rule is uniform.
+- **workflow_dispatch passes `--force`** (owner's instruction): every workflow command adds `--force` when `github.event_name == 'workflow_dispatch'`, so manual runs skip the clock gate. `backfill-chunk --force` skips the 2 hour gap between backfill runs; it never lifts a block pause.
 
 ## Features
 
@@ -43,7 +43,7 @@ Probe outcomes are recorded below; the block between the PROBES markers is rewri
 - **Missing values:** median fill per code; a `{name}_missing` flag for features over 1% missing; features that are entirely missing or constant in training are dropped.
 - **Conditional logit L2** is chosen on the last training year held out (the last quarter of dates when less than two years exist), then refitted on all training data.
 - **LightGBM beta** is fitted on the held out year using a model trained without it; the final ranker is refitted on all data and keeps that beta. LightGBM needs OpenMP on macOS (`brew install libomp`, added to the Mac installer).
-- **Half life and shrinkage k** are chosen once, on 2021 with the conditional logit, during the first full retrain with at least six years of history; stored in `state/feature_params.json` and reused. Until then the config defaults (180 days, k = 20) are used.
+- **Half life and shrinkage k** are chosen once, on 2023 (the first test year since history was cut to 2021) with the conditional logit, during the first full retrain; stored in `state/feature_params.json` and reused. Until then the config defaults (180 days, k = 20) are used.
 - **Stage B** is fitted on out of sample predictions from races where every runner had an SP; at prediction time a runner with no captured price uses its own p_model in place of q.
 - **Provisional mode** (`retrain --provisional`, or automatically from `daily` once 24 months exist and no model does) uses one split: train on the first 75% of dates, test on the last 25%. Health is forced to amber.
 - **Replacement rule** compares the new model's out of sample Stage B log loss with the current model card's figure; a provisional model is always replaced by a full one.
@@ -56,6 +56,21 @@ Probe outcomes are recorded below; the block between the PROBES markers is rewri
 - After predicting, `daily` settles the target date too, so a past date replay settles its paper bets in the first run and the second run changes nothing.
 - Probe F runs inside `daily` on GitHub Actions the first time it is started manually with `--force`, and writes to `state/sources.json` and `state/probe_f.md.gz`.
 
+## Lighter scraping plan (2026-12-21)
+
+Racing Post blocked bulk scraping (HTTP 406 after 7 days of backfill, Phase 9 below), so the plan asks for less. SPEC.md and config.yaml are updated to match.
+
+- **History** starts 2021-01-01 (was 2015) and training 2022-01-01 (was 2016). 2021 warms up the rolling features. The walk forward's first test quarter moves from 2021Q1 to 2023Q1, so half life and k are chosen on 2023 with one year of training before it.
+- **Backfill: at most 2 days per run** (`backfill.days_per_run`), newest month first. A run that ends a month carries on into the previous one, so each run does 2 days. Mac mode's tick runs every 15 minutes, so a `min_hours_between_runs` gap of 2 hours (the backfill.yml schedule) keeps both modes at about 2 days every 2 hours. `--force` (workflow_dispatch) skips the gap. The run time limit is now 30 minutes and the workflow timeout 45.
+  - Pace: 24 days a day, about 960 race pages a day in 12 bursts of about 80 requests (about 5 minutes each), against continuous scraping before. 2021-01-01 to 2026-11-30 is 2,160 days, so about 90 days with no pauses. Each pause adds a day. Predictions can start once 24 months exist, after about a month.
+- **Block pause.** Any job that gets HTTP 406 or another block (403, 429, a challenge page, or three failures in a row) writes `paused_until_utc` = block time + 24 hours to `state/backfill.json`, with the reason and the blocked day. All backfill (chunks and `backfill-range`) refuses to start until then, even with `--force`, and the chunk resumes from the blocked day. A later block moves the end to 24 hours after it. Daily and price refreshes are not paused (spec 11.5: jobs keep trying), but a block in them still pauses the backfill. Backfill copies the stored pause fields whenever it saves state, so a pause written by another job during a run is kept.
+- **No retry of a blocked request.** rpscrape retried a refused request up to 4 times in a run (`retries = 5`; its loop makes `retries - 1` attempts with backoff). racepred now writes `retries = 2`: one attempt per request, so a blocked request is next tried after the pause.
+- **Price refresh: due races only.** rpscrape's racecards.py command line can only fetch a whole day, so every refresh fetched the meetings list plus every race worldwide (on 20 December, 28 races including 12 in Hong Kong and Japan), even though only GB races due in the next 35 minutes are used. rpscrape's functions do allow fewer: `sources/rp_due_cards.py` runs rpscrape's own `get_meetings` and `scrape_racecards` with the meeting list cut to the due races, so it keeps rpscrape's client, pacing and parser. Profiles and stats stay off. Each refresh now reports `rp_requests` in its run row. The refresh stays every 15 minutes, since fetching only due races is possible.
+  - Requests per refresh, counted by running rpscrape's own racecard functions against a stub client that counts URLs (`tests/test_rp_due_cards.py`; nothing sent to Racing Post): before, 1 + every race worldwide = **29** on 20 December; after, 1 + due races = **2 to 4** (1 to 3 races due, mean 2.2).
+  - Requests per day, replaying the prices.yml schedule over real off times: 20 December (16 GB races, 19 refreshes with races due) **551 before, 60 after**. Saturday 5 September (46 GB, 8 IRE, 30 refreshes) **at least 1,650 before** (counting GB and IRE races only, since that day's foreign races are not known), **135 after**. Each GB race is now fetched 2 or 3 times as it passes through the 35 minute window.
+  - Not changed: the morning card in `daily` still runs racecards.py for the whole day (29 requests on 20 December), because it needs every GB and IRE race.
+- **Data status page** shows days collected out of the total, the next day to scrape, the last run, the pace and the days to finish, and a red notice with the pause end, the blocked day and the block message while a pause is in force.
+
 ## Phase 9 acceptance run on real data (2026-12-20)
 
 Run on this Mac in local storage mode (`./data`), after `racepred probe` reached Racing Post.
@@ -63,7 +78,7 @@ Run on this Mac in local storage mode (`./data`), after `racepred probe` reached
 **Racing Post blocked the backfill after 7 days.** `backfill-range --start 2026-09-01 --end 2026-11-30` (GB and IRE) saved 1 to 7 September, then every request from part way through 8 September got HTTP 406 (`PersistentBlockError: blocked (status 406) for 4 attempts`). This was a refusal by Racing Post, not our three-failure rule. It was not retried or worked around. So the three month run covers 7 days, not 91, and every figure below is from those 7 days.
 
 - Rows: 277 races (GB 222, IRE 55), 2,589 runners. Race types after the fix below: 127 flat turf, 87 flat all-weather, 40 hurdle, 18 chase, 5 bumpers. BSP matched for 100% of runners.
-- **Time per scraped day: 135 s mean** (median 135 s, 49 to 178 s) for a GB plus IRE day, about 40 races. That is below the 2.8 minute estimate. Measured: about 4,350 days x 135 s = about 163 hours, about 7 days of back to back 300 minute chunks, if Racing Post allows it.
+- **Time per scraped day: 135 s mean** (median 135 s, 49 to 178 s) for a GB plus IRE day, about 40 races. That is below the 2.8 minute estimate. Measured: about 4,350 days x 135 s = about 163 hours, about 7 days of back to back 300 minute chunks, if Racing Post allows it. (Superseded: history now starts 2021 and backfill runs 2 days at a time; see "Lighter scraping plan".)
 - **Block rate:** the block came after about 7 days, about 280 race pages in about 16 minutes of scraping (plus the probe before it). At rpscrape's 2.5 to 4 s pacing, a long backfill from this connection will not run straight through. The nightly chunk now stops at a block and resumes on the blocked day at its next run (see below). How long a block lasts, and whether GitHub runners get one, is not yet known.
 - Off times are London time: the off times run from 13:25 to 20:30 (evening AW meetings), off_utc is one hour behind in September, and all BSP rows matched Betfair's UK-time `event_dt` by off time.
 - `retrain --provisional --force`, 4 s. Held out: the last 25% of dates (22 flat races, 19 jumps races).

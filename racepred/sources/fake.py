@@ -297,6 +297,7 @@ def _race_fields(race: dict, date: dt.date, region: str) -> dict:
 
 class FakeScraper:
     name = "fake"
+    last_requests: int | None = None
 
     def results_csv(self, date: dt.date, region: str) -> bytes:
         buf = io.StringIO()
@@ -312,7 +313,26 @@ class FakeScraper:
                 buf.write(",".join(str(row.get(c, "")) for c in RESULTS_HEADER) + "\n")
         return gzip.compress(buf.getvalue().encode("utf-8"), mtime=0)
 
+    def racecards_due_json(self, date: dt.date, race_ids: list[int]) -> bytes:
+        """The fake card for the given races only; counts requests as the real one would."""
+        import json
+
+        full = json.loads(self._cards_json(date))
+        wanted = {int(r) for r in race_ids}
+        out: dict = {}
+        for region, courses in full.items():
+            for course, offs in courses.items():
+                for off, card in offs.items():
+                    if int(card["race_id"]) in wanted:
+                        out.setdefault(region, {}).setdefault(course, {})[off] = card
+        n = sum(len(o) for c in out.values() for o in c.values())
+        self.last_requests = 1 + n
+        return json.dumps(out).encode("utf-8")
+
     def racecards_json(self, date: dt.date) -> bytes:
+        return self._cards_json(date)
+
+    def _cards_json(self, date: dt.date) -> bytes:
         out: dict = {}
         for region in ("gb", "ire"):
             for race in _races_for(date, region):

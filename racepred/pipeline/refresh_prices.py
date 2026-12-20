@@ -8,7 +8,7 @@ from racepred.clock import london_date, now_utc, races_due_for_refresh
 from racepred.data import load_cards
 from racepred.pipeline.ingest_cards import price_snapshot_key
 from racepred.sources.prices import PriceProvider, choose_provider
-from racepred.sources.rpscrape_runner import Scraper, get_scraper
+from racepred.sources.rpscrape_runner import ScrapeError, Scraper, get_scraper
 from racepred.status import record_source, recorded_run
 from racepred.storage import Storage
 
@@ -37,6 +37,10 @@ def refresh_prices(
         if provider.name != "none":
             record_source(storage, provider.name, ok=True, counts_for_block=False)
     except Exception as e:  # noqa: BLE001
+        if isinstance(e, ScrapeError) and e.kind == "blocked":
+            from racepred.pipeline.pause import pause_backfill
+
+            pause_backfill(storage, str(e))
         record_source(
             storage, provider.name, ok=False, error=repr(e), counts_for_block=provider.name == "rpscrape_card"
         )
@@ -55,6 +59,7 @@ def refresh_prices(
         "prices": rows,
         "predictions": len(preds),
         "provider": provider.name,
+        "rp_requests": provider.rp_requests,
     }
 
 

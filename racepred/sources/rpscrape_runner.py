@@ -44,6 +44,9 @@ class Scraper(Protocol):
     def racecards_json(self, date: dt.date) -> bytes:
         """rpscrape racecards JSON for one date (today or tomorrow only)."""
 
+    def racecards_due_json(self, date: dt.date, race_ids: list[int]) -> bytes:
+        """Racecards JSON for the given races only (same format as racecards_json)."""
+
 
 USER_SETTINGS = """# Written by racepred. All fields on (Probe B). Auto update off so the pinned commit is kept.
 auto_update = false
@@ -54,7 +57,7 @@ betfair_data = false  # BSP is filled by racepred.sources.betfair_sp instead
 timeout = 20
 min_interval = 2.5
 jitter = 1.5
-retries = 5
+retries = 2          # rpscrape makes retries - 1 attempts: one attempt, never retry a blocked request
 retry_delay = 2.0
 """
 
@@ -140,6 +143,7 @@ class RpscrapeScraper:
 
     def __init__(self, timeout_s: int = 3600) -> None:
         self.timeout_s = timeout_s
+        self.last_requests: int | None = None
 
     def results_csv(self, date: dt.date, region: str) -> bytes:
         ensure_rpscrape()
@@ -180,6 +184,36 @@ class RpscrapeScraper:
         if proc.returncode != 0 or not path.exists():
             raise ScrapeError(f"racecards exit {proc.returncode} for {date}: {out[-500:]}", "error")
         return path.read_bytes()
+
+    def racecards_due_json(self, date: dt.date, race_ids: list[int]) -> bytes:
+        """One meetings request plus one page per race asked for. Sets self.last_requests."""
+        ensure_rpscrape()
+        self.last_requests = None
+        out_path = RPSCRAPE_DIR / "racecards" / f"due_{date.isoformat()}.json"
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        script = str(Path(__file__).with_name("rp_due_cards.py"))
+        args = [
+            script,
+            "--date",
+            date.isoformat(),
+            "--races",
+            ",".join(map(str, race_ids)),
+            "--out",
+            str(out_path),
+        ]
+        with scrape_lock():
+            try:
+                proc = _run(args, self.timeout_s)
+            except subprocess.TimeoutExpired as e:
+                raise ScrapeError(f"due racecards timed out for {date}", "error") from e
+        out = proc.stdout + "\n" + proc.stderr
+        m = re.search(r"RACEPRED_REQUESTS=(\d+)", proc.stdout)
+        self.last_requests = int(m.group(1)) if m else None
+        if BLOCK_PATTERNS.search(out):
+            raise ScrapeError(f"due racecards blocked for {date}: {out[-500:]}", "blocked")
+        if proc.returncode != 0 or not out_path.exists():
+            raise ScrapeError(f"due racecards exit {proc.returncode} for {date}: {out[-500:]}", "error")
+        return out_path.read_bytes()
 
 
 def get_scraper() -> Scraper:

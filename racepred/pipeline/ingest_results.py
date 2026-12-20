@@ -113,8 +113,12 @@ def ingest_results(
                     error=str(e),
                     counts_for_block=e.kind in ("blocked", "empty"),
                 )
-                if state.get("blocked"):
-                    # Rule 6: stop asking a source that is refusing us; the next scheduled run tries again.
+                if e.kind == "blocked" or state.get("blocked"):
+                    # Rule 6: stop at the first block (HTTP 406 or other) and pause all backfill for
+                    # block_pause_hours; backfill resumes from this day after the pause.
+                    from racepred.pipeline.pause import pause_backfill
+
+                    pause_backfill(storage, str(e), blocked_day=day)
                     summary["blocked"] = True
                     summary["blocked_day"] = day.isoformat()
                     return summary

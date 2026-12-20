@@ -9,7 +9,7 @@ concurrency:
 jobs:
   run:
     runs-on: ubuntu-latest
-    timeout-minutes: 330
+    timeout-minutes: 45
     env:
       STORAGE_BACKEND: r2
       R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}

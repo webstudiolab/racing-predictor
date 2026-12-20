@@ -8,7 +8,7 @@ This document is written for an AI coding agent. It holds every decision needed 
 
 A personal system that:
 
-1. Builds a database of UK and Irish horse racing results from 1 January 2015 to today.
+1. Builds a database of UK and Irish horse racing results from 1 January 2021 to today.
 2. Adds each day's results and racecards automatically, with no manual steps.
 3. Calculates, for every runner in every GB race each day, the probability that it wins.
 4. Compares that probability with the current betting price and flags runners where the model's chance is clearly higher than the price implies ("value").
@@ -32,10 +32,10 @@ Success is measured by **log loss against the market** and **paper trade profit*
 | Optional sources | The Racing API free endpoints (fallback for today's cards and results). Betfair SP daily CSV files at promo.betfair.com (BSP enrichment) |
 | Regions collected | GB and IRE |
 | Regions predicted | GB only |
-| History start | 2015-01-01. 2015 is used only to warm up rolling features. Training starts 2016-01-01. |
+| History start | 2021-01-01. 2021 is used only to warm up rolling features. Training starts 2022-01-01. (Cut from 2015 after Racing Post blocked bulk scraping; see DECISIONS.md.) |
 | Models | Two separate model sets: `flat` (Flat turf and all weather) and `jumps` (Hurdle, Chase, NH Flat) |
 | Daily run | 08:00 Europe/London |
-| Price refresh | Every 15 minutes during racing hours, refreshing races that start within the next 35 minutes |
+| Price refresh | Every 15 minutes during racing hours, refreshing races that start within the next 35 minutes. Each refresh asks Racing Post only for those races: one meetings request plus one racecard page per due race |
 | Retrain | Weekly, Sunday night |
 | Staking display | Level stakes (1 point) and quarter Kelly on a notional £1,000 bank, capped at 2% of bank per bet. Paper only. |
 | Timezone handling | All timestamps stored in UTC. All scheduling logic uses Europe/London via `zoneinfo`. |
@@ -146,8 +146,8 @@ racing-predictor/
 All tunable numbers live here. Code reads them through `racepred/config.py`. Values:
 
 ```yaml
-history_start: "2015-01-01"
-train_start: "2016-01-01"
+history_start: "2021-01-01"   # 2021 only warms up rolling features
+train_start: "2022-01-01"
 regions_collect: ["gb", "ire"]
 regions_predict: ["gb"]
 timezone: "Europe/London"
@@ -159,9 +159,11 @@ schedule:
   retrain_weekday: 6          # Sunday, Monday is 0
 
 backfill:
-  chunk: "month"              # one calendar month per run
-  order: "newest_first"
-  max_runtime_minutes: 300
+  order: "newest_first"       # newest month first, days in date order within a month
+  days_per_run: 2             # at most 2 racing dates (GB and IRE) per run
+  min_hours_between_runs: 2   # matches the backfill.yml schedule; also limits Mac mode's 15 minute tick
+  block_pause_hours: 24       # after any block (HTTP 406 or other), all backfill waits this long
+  max_runtime_minutes: 30
 
 scrape:
   rpscrape_repo: "https://github.com/joenano/rpscrape.git"
@@ -193,7 +195,7 @@ model:
     feature_fraction: 0.8
     bagging_fraction: 0.8
     bagging_freq: 1
-  walkforward_first_test_quarter: "2021Q1"
+  walkforward_first_test_quarter: "2023Q1"   # first year after one year of training data
   health_window_months: 12
 
 value:
@@ -363,7 +365,7 @@ One row per runner whose **final** prediction before the off (the last predictio
 
 ### 6.8 `state` files
 
-`state/backfill.json`: `{"next_month": "YYYY-MM", "done": false, "completed_months": [...], "failures": {}}`.
+`state/backfill.json`: `{"next_month": "YYYY-MM", "start_month": "YYYY-MM", "resume_day": "YYYY-MM-DD" or null, "done": false, "completed_months": [...], "failures": {}, "last_run_utc": ..., "paused_until_utc": ..., "paused_at_utc": ..., "pause_reason": "...", "blocked_day": "YYYY-MM-DD"}`. The pause fields are written only by a block (11.5).
 
 `state/sources.json`: per source, `last_ok_utc`, `consecutive_failures`, `blocked` (bool), `last_error`.
 
@@ -576,7 +578,7 @@ with `scipy.optimize.minimize(method="L-BFGS-B")` and the analytic gradient. Fea
 ### 9.4 Walk forward evaluation (`walkforward.py`)
 - Test periods are calendar quarters from `walkforward_first_test_quarter` to the last complete quarter.
 - For each test quarter, train on all data before it, predict the quarter.
-- The decay half life (from `decay_half_life_days_options`) and shrinkage k (from `shrinkage_k_options`) are chosen once, on the first test year (2021), and then fixed. Record the result.
+- The decay half life (from `decay_half_life_days_options`) and shrinkage k (from `shrinkage_k_options`) are chosen once, on the first test year (2023), and then fixed. Record the result.
 - Save all out of sample predictions to `eval/{code}/oos_predictions.parquet` with `race_id`, `horse_id`, `p_model`, `p_market_sp`, `won`.
 
 ### 9.5 Stage B, combination with the market (`stage_b.py`)
@@ -656,7 +658,7 @@ The app reads from R2 using a **read only** token in Streamlit secrets. Use boto
 - Per code: chosen algorithm, version, training range, log loss of Stage B against market over time (monthly), calibration chart, Stage B α and β, coefficient or importance chart.
 
 **Data status (`6_Data_status.py`)**
-- Backfill progress (months complete out of total), row counts by year, source status, last 50 rows of `state/runs.parquet`, bucket size against the 10 GB free tier.
+- Backfill progress (days collected out of the days from `history_start`, next day to scrape, last run, pace and expected days to finish), a red notice while a block pause is in force (until when, the blocked day, and the block message), row counts by year, source status, last 50 rows of `state/runs.parquet`, bucket size against the 10 GB free tier.
 
 ### 10.4 Access
 Deploy as the Streamlit Community Cloud account's single private app, with sharing set to "Only specific people can view this app" and the owner's email added. The owner does this step (SETUP.md).
@@ -706,7 +708,7 @@ jobs:
 
 `prices.yml`: same structure, cron `"2,17,32,47 9-22 * * *"`, concurrency group `racepred-live`, timeout 15, command `python -m racepred.cli refresh-prices`.
 
-`backfill.yml`: cron `"23 */2 * * *"`, concurrency group `racepred-backfill`, timeout 330, command `python -m racepred.cli backfill-chunk`. Exits 0 immediately when `state/backfill.json` has `done: true`.
+`backfill.yml`: cron `"23 */2 * * *"`, concurrency group `racepred-backfill`, timeout 45, command `python -m racepred.cli backfill-chunk`. Exits 0 immediately when `state/backfill.json` has `done: true` or a block pause is in force.
 
 `retrain.yml`: cron `"41 21,22 * * 0"`, concurrency group `racepred-live`, timeout 240, command `python -m racepred.cli retrain`. After a successful retrain it commits `status/heartbeat.json` (timestamp and model versions only, no data) to the repository using the default `GITHUB_TOKEN` with `permissions: contents: write`. This keeps the repository active, because GitHub disables scheduled workflows in a public repository after 60 days without repository activity.
 
@@ -724,14 +726,18 @@ jobs:
 
 **`refresh-prices`**:
 1. If no races are due, record skipped and exit.
-2. Fetch prices from the active PriceProvider (11.4) for due races. Store a snapshot.
+2. Fetch prices from the active PriceProvider (11.4) for due races only. Store a snapshot. Record the number of Racing Post requests in the run row.
 3. Re-run prediction for those races only (features are already built), `run_kind = refresh`. Update `latest.parquet`.
 
 **`backfill-chunk`**:
 1. Read `state/backfill.json`. On first ever run, set `next_month` to the month before the month of the first daily run.
-2. Scrape that month for GB and IRE, day by day, raw then clean. Stop starting new days once `max_runtime_minutes` is reached, and save progress so the next run resumes on the next day.
-3. When the month is complete, move `next_month` back one month. When the month before `history_start` is reached, set `done: true`.
-4. When done, trigger a full feature build and the first retrain (`retrain --full`).
+2. If a block pause is in force (11.5), record skipped and exit; `--force` does not lift it. Without `--force`, also skip when the last run was less than `min_hours_between_runs` ago.
+3. Scrape at most `days_per_run` days for GB and IRE, day by day, raw then clean, in date order within `next_month`. Stop early once `max_runtime_minutes` is reached. Save progress after each day so the next run resumes on the next day.
+4. When a month is complete, move `next_month` back one month and carry on with the next day if the run has days left. When the month before `history_start` is reached, set `done: true`.
+5. On a block, stop at once, keep the blocked day as the resume day, and record the run as failed. The pause (11.5) starts.
+6. When done, trigger a full feature build and the first retrain (`retrain --full`).
+
+`backfill-range` (manual) also refuses to start during a pause and stops at the first block.
 
 **`retrain`** (only when due, or with `--full`):
 1. Build `features/hist` for all races (incremental: rebuild only years affected by new data plus the current year).
@@ -744,7 +750,7 @@ jobs:
 Interface: `get_prices(race_ids) -> DataFrame` matching 6.5.
 
 Order of preference, settled by the probe in 13.1:
-1. `rpscrape_card`: re-run rpscrape's racecard script for today and read the odds fields. Use the best (highest) decimal price across bookmakers if several are given.
+1. `rpscrape_card`: fetch today's racecards for the due races only and read the odds fields. rpscrape's racecards.py command line can only fetch a whole day (every race worldwide), so `sources/rp_due_cards.py` calls rpscrape's own `get_meetings` and `scrape_racecards` functions with the meeting list cut to the due races: one meetings request plus one page per due race, with rpscrape's client and pacing. Use the best (highest) decimal price across bookmakers if several are given.
 2. `racingapi`: The Racing API free racecards endpoint, if it returns prices on the free plan and credentials exist.
 3. `none`: no live prices. Predictions still run using the morning price if one exists. The dashboard shows "No live price source" in the banner.
 
@@ -752,6 +758,8 @@ A Betfair Exchange provider is out of scope for this build. The interface must a
 
 ### 11.5 Source blocking and Mac mode
 If rpscrape fails `consecutive_failures_for_block` times in a row on dates that have racing (HTTP 403, 429, empty output, or a Cloudflare challenge page), set `blocked: true` for that source. The dashboard shows a red banner: "Racing Post is blocking the cloud runner. Switch to Mac mode (see SETUP.md)." Jobs keep trying, and the flag clears on the next success.
+
+**Block pause.** Any job that gets an HTTP 406 or any other block from Racing Post (403, 429, a challenge page, or the consecutive failure rule above) pauses all backfill for `block_pause_hours` (24), stored in `state/backfill.json`. A later block moves the end of the pause to 24 hours after that block. Backfill (scheduled chunks and manual ranges) does not run during the pause, even with `--force`, and then resumes from the blocked day. rpscrape's network setting `retries = 2` makes one attempt per request, so a blocked request is never retried within the same run either. Daily and price refresh jobs keep running as before.
 
 **Mac mode** runs the same CLI on the owner's Mac:
 - `mac/uk.co.webstudiolab.racepred.tick.plist`: launchd agent with `StartInterval` 900 seconds, running `python -m racepred.cli tick`, logs to `~/Library/Logs/racepred/`.
@@ -830,7 +838,7 @@ Plain English, numbered steps, for a Mac. Contents:
 3. In GitHub, Settings, Secrets and variables, Actions, add `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`. Optionally `RACINGAPI_USER`, `RACINGAPI_PASS`, `RP_EMAIL`, `RP_PASSWORD`.
 4. In the Actions tab, enable workflows, then run `daily` manually once (Run workflow). Check the Data status page after step 5.
 5. Create a Streamlit Community Cloud account with GitHub, deploy `app/Home.py` from the repository, add the read only R2 keys in the app's Secrets, set Sharing to "Only specific people can view this app" and add your email.
-6. What to expect: the backfill fills history newest first over the following days (DECISIONS.md states the measured estimate). Predictions start as soon as 24 months exist, marked provisional.
+6. What to expect: the backfill fills history newest first, 2 days per run every 2 hours (about 24 racing days a day, so about 3 months for 2021 onwards if there are no pauses; DECISIONS.md has the figures). Predictions start as soon as 24 months exist, marked provisional.
 7. If the dashboard shows the Racing Post blocking banner: switch to Mac mode (run `mac/install_mac_mode.sh`, add the `.env`, set the Mac to stay awake on power during racing hours in System Settings, disable the `daily`, `prices` and `backfill` workflows in GitHub).
 8. GitHub emails the repository owner when a workflow fails, if notifications are on in GitHub settings.
 
