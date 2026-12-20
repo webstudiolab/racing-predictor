@@ -1,0 +1,28 @@
+name: daily
+on:
+  schedule:
+    - cron: "7 7,8 * * *"
+  workflow_dispatch: {}
+concurrency:
+  group: racepred-live
+  cancel-in-progress: false
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      STORAGE_BACKEND: r2
+      R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+      R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      R2_BUCKET: ${{ secrets.R2_BUCKET }}
+      RACINGAPI_USER: ${{ secrets.RACINGAPI_USER }}
+      RACINGAPI_PASS: ${{ secrets.RACINGAPI_PASS }}
+      # Manual runs (workflow_dispatch) skip the clock gate.
+      FORCE_FLAG: ${{ github.event_name == 'workflow_dispatch' && '--force' || '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12", cache: "pip" }
+      - run: pip install -r requirements.txt
+      - run: python -m racepred.cli daily ${FORCE_FLAG:+"$FORCE_FLAG"}

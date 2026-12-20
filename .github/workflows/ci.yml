@@ -1,0 +1,24 @@
+name: ci
+on:
+  push:
+  pull_request:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      STORAGE_BACKEND: local
+      RACEPRED_SOURCE: fake
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12", cache: "pip" }
+      - run: pip install -r requirements.txt
+      - run: ruff check .
+      - run: ruff format --check .
+      - name: No data, models or secrets tracked
+        run: |
+          if git ls-files | grep -E '(\.parquet|\.pkl|(^|/)\.env)$|^(data|models|rpscrape)/'; then
+            echo "Tracked data or secret files found"; exit 1
+          fi
+      - run: pytest -q

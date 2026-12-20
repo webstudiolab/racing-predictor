@@ -65,7 +65,7 @@ def predict_day(
         feats["r_field_size"] = feats.groupby("race_id")["horse_id"].transform("count")
     parts = []
     for code in cfg("model", "codes"):
-        d = feats[feats["code"] == code].sort_values(["race_id", "horse_id"]).reset_index(drop=True)
+        d = feats[feats["code"] == code].sort_values(["race_id", "horse_id"]).reset_index(drop=True).copy()
         bundle = load_model(storage, code)
         if d.empty or bundle is None:
             continue
@@ -77,6 +77,7 @@ def predict_day(
             on=["race_id", "horse_id"],
             how="left",
         )
+        d = d.copy()
         d["price"] = d["price_decimal"].where(d["price_decimal"] > 1)
         inv = 1.0 / d["price"]
         d["overround"] = inv.groupby(d["race_id"]).transform("sum")
@@ -88,7 +89,7 @@ def predict_day(
             bundle["alpha"],
             bundle["beta"],
         )
-        d = add_value_columns(d)
+        d = add_value_columns(d).copy()
         d["code"] = code
         d["model_version"] = bundle["version"]
         d["health"] = "amber" if card.get("provisional") else card.get("health", "amber")
