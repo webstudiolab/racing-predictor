@@ -95,4 +95,4 @@ for _, r in gb.iterrows():
                 "Level stake": t["stake_level"], "Quarter Kelly (£)": t["stake_kelly"].astype(float).round(2),
             }
         ).sort_values("Model %", ascending=False)  # fmt: skip
-        st.dataframe(ui.highlight_value(show), hide_index=True, use_container_width=True)
+        st.dataframe(ui.highlight_value(show), hide_index=True, width="stretch")

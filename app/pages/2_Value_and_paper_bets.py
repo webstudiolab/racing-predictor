@@ -54,8 +54,6 @@ if n:
         yaxis_title="Points (level stakes)",
         colorway=["#c8a24a", "#0f1b2d", "#7a8aa0"],
     )
-    st.plotly_chart(fig, use_container_width=True)
+    st.plotly_chart(fig, width="stretch")
 ui.section("Bets", "All paper bets")
-st.dataframe(
-    bets.sort_values(["date", "off_time_london"], ascending=False), hide_index=True, use_container_width=True
-)
+st.dataframe(bets.sort_values(["date", "off_time_london"], ascending=False), hide_index=True, width="stretch")

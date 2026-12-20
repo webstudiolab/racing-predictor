@@ -55,6 +55,4 @@ if f2 != "(none)":
     df = df.assign(bin2=binned(df[f2]))
     keys.append("bin2")
 ui.section("Bins", f1 if len(keys) == 1 else f"{f1} × {f2}")
-st.dataframe(
-    table(df, keys).rename(columns={"bin1": f1, "bin2": f2}), hide_index=True, use_container_width=True
-)
+st.dataframe(table(df, keys).rename(columns={"bin1": f1, "bin2": f2}), hide_index=True, width="stretch")

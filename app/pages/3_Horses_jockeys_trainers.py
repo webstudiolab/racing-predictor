@@ -51,7 +51,7 @@ if kind == "Horse":
                 "Distance (f)": hist["distance_f"].round(1), "Class": hist["race_class"], "SP": hist["sp_decimal"],
             }
         ),
-        hide_index=True, use_container_width=True,
+        hide_index=True, width="stretch",
     )  # fmt: skip
     st.stop()
 
@@ -81,7 +81,7 @@ for w in cfg("features", "people_windows_days"):
         }
     )
 ui.section("Form", f"{name}: shrunk strike rate and A/E")
-st.dataframe(pd.DataFrame(rows).round(3), hide_index=True, use_container_width=True)
+st.dataframe(pd.DataFrame(rows).round(3), hide_index=True, width="stretch")
 monthly = (
     p.groupby(p["date"].dt.to_period("M").dt.to_timestamp())
     .agg(runs=("won", "size"), wins=("won", "sum"))
@@ -90,7 +90,7 @@ monthly = (
 monthly["strike rate"] = monthly["wins"] / monthly["runs"]
 st.plotly_chart(
     px.line(monthly, x="date", y="strike rate", markers=True, color_discrete_sequence=["#c8a24a"]),
-    use_container_width=True,
+    width="stretch",
 )
 course = (
     p.groupby("course")
@@ -100,4 +100,4 @@ course = (
 course["strike rate"] = (course["wins"] / course["runs"]).round(3)
 course["A/E"] = (course["wins"] / course["expected"].where(course["expected"] > 0)).round(2)
 ui.section("Courses", "By course")
-st.dataframe(course.sort_values("runs", ascending=False), hide_index=True, use_container_width=True)
+st.dataframe(course.sort_values("runs", ascending=False), hide_index=True, width="stretch")

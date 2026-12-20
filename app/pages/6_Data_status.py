@@ -32,18 +32,18 @@ if len(races):
         .groupby("year")
         .size()
     )
-    st.dataframe(by, use_container_width=True)
+    st.dataframe(by, width="stretch")
 else:
     st.info("No results yet.")
 
 ui.section("Sources", "Source status")
 src = ui.read_json("state/sources.json") or {}
 if src:
-    st.dataframe(pd.DataFrame(src).T, use_container_width=True)
+    st.dataframe(pd.DataFrame(src).T, width="stretch")
 
 ui.section("Runs", "Last 50 runs")
 runs = ui.runs()
-st.dataframe(runs.tail(50).iloc[::-1], hide_index=True, use_container_width=True)
+st.dataframe(runs.tail(50).iloc[::-1], hide_index=True, width="stretch")
 
 ui.section("Storage", "Bucket size")
 size = s.size_bytes()

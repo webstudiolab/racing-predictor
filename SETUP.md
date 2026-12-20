@@ -1,0 +1,77 @@
+# Setting up Racing Predictor
+
+These are the one-off steps to get the system running. They're written for a Mac. Each step only needs doing once.
+
+## 1. GitHub repository
+1. Create a free GitHub account if you don't have one.
+2. Create a **public** repository called `racing-predictor`. It must be public, because scheduled workflows on public repositories are free and unlimited. No data, models or keys are ever stored in it.
+3. Push this code to it (`git push origin main`).
+
+## 2. Cloudflare R2 storage
+1. Create a free Cloudflare account and open **R2**.
+2. Create a bucket called `racepred`. Leave it private.
+3. Create two R2 API tokens:
+   - **Object Read and Write**, limited to the `racepred` bucket. GitHub uses this one.
+   - **Object Read only**, limited to the `racepred` bucket. The dashboard uses this one.
+4. Write down your **Account ID** (shown on the R2 overview page) and both pairs of keys.
+
+## 3. GitHub secrets
+In the repository go to **Settings → Secrets and variables → Actions → New repository secret** and add:
+
+- `R2_ACCOUNT_ID`
+- `R2_ACCESS_KEY_ID` (from the read and write token)
+- `R2_SECRET_ACCESS_KEY` (from the read and write token)
+- `R2_BUCKET` set to `racepred`
+
+Optional:
+- `RACINGAPI_USER` and `RACINGAPI_PASS`: a free account at The Racing API. If its free cards include prices, they become the live price source.
+- `RP_EMAIL` and `RP_PASSWORD`: not used. The current rpscrape version has no Racing Post login (see DECISIONS.md).
+
+## 4. Start the workflows
+1. Open the **Actions** tab and enable workflows if GitHub asks.
+2. Choose **daily → Run workflow**. Manual runs skip the time check and run straight away. The first manual run also records whether Racing Post can be reached from GitHub's servers (Probe F).
+3. You can also start **backfill** by hand. After that it runs every two hours on its own.
+4. Check the **Data status** page once step 5 is done.
+
+## 5. Dashboard (Streamlit Community Cloud)
+1. Sign in to Streamlit Community Cloud with your GitHub account.
+2. **Create app**: choose this repository, branch `main`, main file `app/Home.py`.
+3. Under **Advanced settings → Secrets**, paste the read only keys:
+   ```toml
+   R2_ACCOUNT_ID = "..."
+   R2_ACCESS_KEY_ID = "..."
+   R2_SECRET_ACCESS_KEY = "..."
+   R2_BUCKET = "racepred"
+   ```
+4. Deploy. Then go to **Settings → Sharing**, choose **Only specific people can view this app**, and add your own email.
+
+## 6. What to expect
+- The backfill collects history newest first, one month per run. DECISIONS.md estimates about 8 to 9 days for the full history back to 2015. That estimate will be replaced with a measured figure after the first real run.
+- Predictions start once 24 months of history exist. Until the backfill finishes, models are marked **provisional** and their health shows amber.
+- When the backfill finishes, a full retrain runs on its own. After that, a retrain runs every Sunday night.
+- Racing Post racecards only carry a forecast price, not live odds. Unless The Racing API supplies prices, the dashboard says **No live price source**.
+
+## 7. If the dashboard shows "Racing Post is blocking the cloud runner"
+Switch to Mac mode, which runs the same jobs on your Mac every 15 minutes:
+1. Install Python 3.12 if needed: `brew install python@3.12`.
+2. From the repository folder run `mac/install_mac_mode.sh`. It also installs `libomp`, which LightGBM needs on macOS.
+3. Create `.env` in the repository folder with the **read and write** R2 keys (the installer prints the exact lines).
+4. In **System Settings → Battery** (or Energy), stop the Mac sleeping while it's on power during racing hours (10:00 to 22:30).
+5. In GitHub **Actions**, disable the `daily`, `prices` and `backfill` workflows (open each one, then **… → Disable workflow**). Leave `retrain` and `ci` on.
+
+Logs are written to `~/Library/Logs/racepred/`. To remove Mac mode, run the command the installer prints at the end.
+
+## 8. Failure emails
+GitHub emails the repository owner when a scheduled workflow fails, as long as Actions notifications are turned on in GitHub **Settings → Notifications**.
+
+## Running locally
+```bash
+python3.12 -m venv .venv && .venv/bin/pip install -r requirements.txt
+brew install libomp                                    # LightGBM on macOS
+.venv/bin/python -m racepred.cli probe                 # build probes, writes DECISIONS.md
+.venv/bin/python -m racepred.cli backfill-range --start 2026-09-01 --end 2026-11-30
+.venv/bin/python -m racepred.cli retrain --provisional
+.venv/bin/python -m racepred.cli predict --date 2026-12-18
+.venv/bin/streamlit run app/Home.py
+```
+With no R2 keys, everything is stored under `./data`. Setting `RACEPRED_SOURCE=fake` uses synthetic data instead of Racing Post.

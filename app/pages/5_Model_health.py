@@ -40,7 +40,7 @@ for code in cfg("model", "codes"):
         fig.update_layout(
             title="Log loss by month (lower is better)", height=320, margin=dict(l=10, r=10, t=40, b=10)
         )
-        c1.plotly_chart(fig, use_container_width=True)
+        c1.plotly_chart(fig, width="stretch")
     cal = pd.DataFrame(card.get("calibration") or [])
     if len(cal):
         fig = go.Figure()
@@ -62,7 +62,7 @@ for code in cfg("model", "codes"):
         fig.update_layout(
             title="Calibration (10 bins of p_final)", height=320, margin=dict(l=10, r=10, t=40, b=10)
         )
-        c2.plotly_chart(fig, use_container_width=True)
+        c2.plotly_chart(fig, width="stretch")
     imp = pd.DataFrame(card.get("importance") or []).head(25)
     if len(imp):
         title = "Coefficients (standardised)" if card["algo"] == "clogit" else "Feature importance (gain)"
@@ -75,4 +75,4 @@ for code in cfg("model", "codes"):
             color_discrete_sequence=["#0f1b2d"],
         )
         fig.update_layout(height=600, margin=dict(l=10, r=10, t=40, b=10))
-        st.plotly_chart(fig, use_container_width=True)
+        st.plotly_chart(fig, width="stretch")

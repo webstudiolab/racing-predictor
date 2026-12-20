@@ -53,7 +53,7 @@ if len(result):
 st.dataframe(
     ui.highlight_value(show.sort_values("Model %", ascending=False)),
     hide_index=True,
-    use_container_width=True,
+    width="stretch",
 )
 
 ui.section("Factors", "What pushes each runner's chance up and down")
@@ -79,6 +79,6 @@ for i, row in f.iterrows():
     with st.expander(horse_names.get(row["horse_id"], str(row["horse_id"]))):
         a, b = st.columns(2)
         a.markdown("**Pushing up**")
-        a.dataframe(up.rename("effect").round(3).to_frame(), use_container_width=True)
+        a.dataframe(up.rename("effect").round(3).to_frame(), width="stretch")
         b.markdown("**Pushing down**")
-        b.dataframe(down.rename("effect").round(3).to_frame(), use_container_width=True)
+        b.dataframe(down.rename("effect").round(3).to_frame(), width="stretch")
