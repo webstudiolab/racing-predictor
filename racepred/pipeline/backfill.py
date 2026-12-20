@@ -101,6 +101,13 @@ def backfill_chunk(
             break
         res = ingest_results(storage, [day], scraper)
         rows += res["runners"]
+        if not res.get("blocked"):
+            state.pop("stopped_blocked_utc", None)
+        if res.get("blocked"):
+            state["resume_day"] = day.isoformat()
+            state["stopped_blocked_utc"] = dt.datetime.now(dt.UTC).isoformat()
+            completed_month = False
+            break
         if res["failures"]:
             state["failures"][day.isoformat()] = res["failures"]
         else:
@@ -116,7 +123,7 @@ def backfill_chunk(
             state["done"] = True
     storage.write_json(STATE_KEY, state)
     out = {
-        "status": "ok",
+        "status": "blocked" if state.get("stopped_blocked_utc") and not completed_month else "ok",
         "month": month,
         "month_complete": completed_month,
         "runners": rows,
@@ -132,7 +139,7 @@ def run_backfill_chunk(
 ) -> dict:
     with recorded_run(storage, "backfill-chunk") as rec:
         res = backfill_chunk(storage, scraper=scraper, max_minutes=max_minutes)
-        rec.status = "skipped" if res["status"] == "skipped" else "ok"
+        rec.status = {"skipped": "skipped", "blocked": "failed"}.get(res["status"], "ok")
         rec.rows = int(res.get("runners", 0))
         rec.note(str(res))
     if res.get("retrain") == "triggered":
@@ -159,6 +166,9 @@ def run_backfill_range(
             for k in ("races", "runners"):
                 total[k] += res[k]
             total["failures"] += res["failures"]
+            if res.get("blocked"):
+                total["stopped_blocked_on"] = d.isoformat()
+                break
             d += dt.timedelta(days=1)
         rec.rows = total["runners"]
         rec.note(f"{start}..{end} races={total['races']} failures={len(total['failures'])}")

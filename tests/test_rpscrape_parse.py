@@ -51,3 +51,16 @@ def test_parse_racecards():
     assert set(races["region"]) == {"GB"}
     assert runners["morning_price"].notna().all()
     assert "declared_runners" in races.columns
+
+
+def test_race_type_uses_name_to_fix_rpscrape_nh_flat_fallback():
+    from racepred.sources.rpscrape_parse import race_type_of
+
+    # rpscrape labels AW flat races "NH Flat" because their type code is unknown to it.
+    assert race_type_of("NH Flat", "Free Bets On attheraces.com Handicap") == "Flat"
+    assert race_type_of("NH Flat", "EBF Fillies Novice Stakes (GBB Race)") == "Flat"
+    assert race_type_of("NH Flat", "Mares Open National Hunt Flat Race (Cat 1 Elim) (GBB)") == "NH Flat"
+    assert race_type_of("NH Flat", "Irish Stallion Farms EBF Mares INH Flat Race") == "NH Flat"
+    assert race_type_of("Flat", "Standard Open NH Flat Race") == "NH Flat"
+    assert race_type_of("Hurdle", "Novices Hurdle") == "Hurdle"
+    assert race_type_of("Chase", "Handicap Chase") == "Chase"

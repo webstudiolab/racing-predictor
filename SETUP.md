@@ -75,3 +75,5 @@ brew install libomp                                    # LightGBM on macOS
 .venv/bin/streamlit run app/Home.py
 ```
 With no R2 keys, everything is stored under `./data`. Setting `RACEPRED_SOURCE=fake` uses synthetic data instead of Racing Post.
+
+Racing Post blocked this Mac with HTTP 406 after about 7 days of backfill (see DECISIONS.md, Phase 9). A blocked run stops by itself, and the nightly chunk resumes on the blocked day at its next run. Do not shorten rpscrape's pacing to go faster. After a parser fix, `racepred.cli reparse --start --end` rebuilds the clean tables from the stored raw files without scraping again.

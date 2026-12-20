@@ -43,3 +43,46 @@ def test_replacement_rule(storage):
     assert not ok and load_card(storage, "flat")["version"] == "flat-1"
     ok, _ = promote(storage, "flat", "flat-3", {"version": "flat-3", "logloss_stage_b": 2.0009})
     assert ok
+
+
+def test_within_race_spread_ignores_race_level_shifts():
+    import numpy as np
+    import pytest
+
+    from racepred.model.walkforward import within_race_spread
+
+    races = np.array([1, 1, 2, 2])
+    assert within_race_spread(np.array([0.0, 2.0, 10.0, 12.0]), races) == pytest.approx(1.0)
+    assert within_race_spread(np.array([5.0, 5.0, 7.0, 7.0]), races) == 0.0
+
+
+def test_gbm_beta_transfers_by_score_spread(monkeypatch):
+    """A flat-scoring calibration model must not hand an extreme beta to the full refit."""
+    import numpy as np
+    import pandas as pd
+
+    from racepred.model import walkforward as wf
+
+    rng = np.random.default_rng(3)
+    n_races, per = 80, 8
+    race_id = np.repeat(np.arange(n_races), per)
+    x = rng.normal(size=n_races * per)
+    pos = pd.Series(-(x + 2.0 * rng.normal(size=x.size))).groupby(race_id).rank(method="first").to_numpy()
+    df = pd.DataFrame(
+        {
+            "race_id": race_id,
+            "horse_id": np.arange(n_races * per),
+            "date": pd.Timestamp("2026-09-01") + pd.to_timedelta(race_id // 10, unit="D"),
+            "x": x,
+            "position": pos,
+            "won": (pos == 1).astype(int),
+        }
+    )
+    monkeypatch.setattr(wf, "code_features", lambda train, code: ["x"])
+    st = wf.fit_stage_a(df, "jumps", "gbm")
+    s = st.estimator.scores(df[["x"]].to_numpy())
+    p = st.estimator.predict_proba(df[["x"]].to_numpy(), race_id)
+    assert np.isfinite(st.estimator.beta) and st.estimator.beta * wf.within_race_spread(s, race_id) < 20
+    assert p.min() > 1e-3  # no near-certain losers from a mis-scaled beta
+    won = df["won"].to_numpy() == 1
+    assert -np.log(p[won]).mean() < np.log(per)  # better than uniform on a noisy but real signal

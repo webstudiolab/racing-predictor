@@ -7,7 +7,7 @@ A personal system that collects UK and Irish horse racing results, works out eac
 - Build decisions and probe results: [DECISIONS.md](DECISIONS.md)
 
 ## Commands
-`python -m racepred.cli <command>`: `probe`, `daily [--force] [--date]`, `refresh-prices [--force]`, `backfill-chunk`, `backfill-range --start --end`, `retrain [--full] [--force] [--provisional]`, `predict --date`, `tick`, `status`.
+`python -m racepred.cli <command>`: `probe`, `daily [--force] [--date]`, `refresh-prices [--force]`, `backfill-chunk`, `backfill-range --start --end`, `reparse --start --end`, `retrain [--full] [--force] [--provisional]`, `predict --date`, `tick`, `status`.
 
 ## Development
 ```bash

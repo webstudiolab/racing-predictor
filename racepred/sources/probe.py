@@ -6,10 +6,11 @@ import datetime as dt
 import gzip
 import json
 import os
+import time
 import traceback
 from pathlib import Path
 
-from racepred.config import ROOT
+from racepred.config import ROOT, cfg
 from racepred.status import record_source
 from racepred.storage import Storage
 
@@ -65,10 +66,10 @@ def probe_c(storage: Storage, lines: list[str]) -> None:
         lines.append(f"- Race fields: `{','.join(sorted(k for k in sample if k != 'runners'))}`")
         if sample.get("runners"):
             lines.append(f"- Runner fields: `{','.join(sorted(sample['runners'][0]))}`")
-        races, runners = parse_racecards(data)
+        races, runners = parse_racecards(data, [r.upper() for r in cfg("regions_collect")])
         populated = runners["morning_price"].notna().mean() if len(runners) else 0
         lines.append(
-            f"- Races {len(races)}, runners {len(runners)}; forecasted_odds populated for {populated:.0%}"
+            f"- GB/IRE races {len(races)}, runners {len(runners)}; forecasted_odds populated for {populated:.0%}"
         )
         storage.write_json("state/probe_cards.json", {"odds_populated": float(populated)})
         record_source(storage, "rpscrape_card", ok=True, odds_populated=float(populated))
@@ -105,6 +106,14 @@ def probe_d(storage: Storage, lines: list[str]) -> None:
         record_source(storage, "racingapi", ok=False, error=repr(e), counts_for_block=False, available=False)
 
 
+def _fetch_with_retry(fetch, day: dt.date, region: str, wait: float = 10.0):
+    df = fetch(day, region)
+    if len(df) == 0:
+        time.sleep(wait)
+        df = fetch(day, region)
+    return df
+
+
 def probe_e(storage: Storage, lines: list[str]) -> None:
     import requests
 
@@ -115,13 +124,14 @@ def probe_e(storage: Storage, lines: list[str]) -> None:
         listing = requests.get("https://promo.betfair.com/betfairsp/prices/", headers=UA, timeout=20)
         lines.append(f"- Directory listing: HTTP {listing.status_code}")
         day = _recent_racing_date(dt.date.today()) - dt.timedelta(days=1)
-        df = fetch_bsp(day, "gb")
+        df = _fetch_with_retry(fetch_bsp, day, "gb")
         lines.append(
             f"- UK win file for {day}: {len(df)} runners with BSP (named dwbfpricesukwin{{DDMMYYYY}}.csv, holds the previous day)"
         )
-        ire = fetch_bsp(day, "ire")
+        ire = _fetch_with_retry(fetch_bsp, day, "ire")
         lines.append(f"- IRE win file for {day}: {len(ire)} runners")
-        ok = len(df) > 0
+        # One empty or redirected download is common and temporary: only switch BSP off when both fail.
+        ok = len(df) > 0 or len(ire) > 0
         record_source(
             storage, "betfair_sp", ok=ok, error="" if ok else "no rows", counts_for_block=False, enabled=ok
         )

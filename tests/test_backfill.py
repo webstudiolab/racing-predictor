@@ -59,3 +59,41 @@ def test_resumes_mid_month_then_finishes(storage, short_history):
     res = bf.backfill_chunk(storage, scraper=s, max_minutes=10_000, clock=FakeClock(0))
     assert res["done"] is True
     assert bf.backfill_chunk(storage, scraper=s)["status"] == "skipped"
+
+
+class BlockedAfter(FakeScraper):
+    """Serves real days until `ok_days` region-days are done, then refuses every request."""
+
+    def __init__(self, ok_days: int) -> None:
+        super().__init__()
+        self.left = ok_days
+        self.calls = 0
+
+    def results_csv(self, date, region):
+        self.calls += 1
+        if self.left <= 0:
+            from racepred.sources.rpscrape_runner import ScrapeError
+
+            raise ScrapeError("blocked (status 406)", "blocked")
+        self.left -= 1
+        return super().results_csv(date, region)
+
+
+def test_backfill_range_stops_once_source_is_blocked(storage, short_history):
+    s = BlockedAfter(ok_days=4)  # two days of GB+IRE, then refused
+    res = bf.run_backfill_range(storage, dt.date(2026, 10, 1), dt.date(2026, 10, 31), scraper=s)
+    limit = int(get_config()["scrape"]["consecutive_failures_for_block"])
+    assert s.calls == 4 + limit  # stops after N consecutive refusals, not 31 days later
+    assert res["stopped_blocked_on"] == "2026-10-03" or res["stopped_blocked_on"] == "2026-10-04"
+    assert res["runners"] > 0
+
+
+def test_backfill_chunk_stops_on_block_and_resumes_there(storage, short_history):
+    s = BlockedAfter(ok_days=4)
+    res = bf.backfill_chunk(storage, scraper=s, max_minutes=10_000, clock=FakeClock(0))
+    assert res["status"] == "blocked" and not res["month_complete"]
+    st = storage.read_json(bf.STATE_KEY)
+    assert st["next_month"] == "2026-10" and st["resume_day"] in ("2026-10-03", "2026-10-04")
+    # Source recovers: the next run carries on from the blocked day and finishes the month.
+    res = bf.backfill_chunk(storage, scraper=FakeScraper(), max_minutes=10_000, clock=FakeClock(0))
+    assert res["status"] == "ok" and res["month_complete"]

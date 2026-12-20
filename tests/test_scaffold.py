@@ -36,3 +36,21 @@ def test_workflows_are_valid_yaml():
     wf = Path(ROOT, ".github", "workflows")
     for f in wf.glob("*.yml"):
         assert isinstance(yaml.safe_load(f.read_text()), dict), f
+
+
+def test_bsp_probe_retries_once_then_returns(monkeypatch):
+    import datetime as dt
+
+    import pandas as pd
+
+    from racepred.sources import probe
+
+    monkeypatch.setattr(probe.time, "sleep", lambda s: None)
+    calls = []
+
+    def fetch(day, region):
+        calls.append(region)
+        return pd.DataFrame({"bsp": [2.0]}) if len(calls) > 1 else pd.DataFrame({"bsp": []})
+
+    assert len(probe._fetch_with_retry(fetch, dt.date(2026, 12, 18), "gb")) == 1
+    assert calls == ["gb", "gb"]

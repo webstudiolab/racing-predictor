@@ -14,7 +14,7 @@ from racepred.data import month_key, raw_results_key
 from racepred.schema import RACE_COLS, RUNNER_COLS, conform
 from racepred.sources.rpscrape_parse import parse_results
 from racepred.sources.rpscrape_runner import ScrapeError, Scraper
-from racepred.status import read_sources, record_source
+from racepred.status import read_sources, record_source, recorded_run
 from racepred.storage import Storage
 
 log = logging.getLogger(__name__)
@@ -106,11 +106,48 @@ def ingest_results(
                 record_source(storage, scraper.name, ok=True)
             except ScrapeError as e:
                 summary["failures"].append(f"{day} {region}: {e.kind}")
-                record_source(
+                state = record_source(
                     storage,
                     scraper.name,
                     ok=False,
                     error=str(e),
                     counts_for_block=e.kind in ("blocked", "empty"),
                 )
+                if state.get("blocked"):
+                    # Rule 6: stop asking a source that is refusing us; the next scheduled run tries again.
+                    summary["blocked"] = True
+                    summary["blocked_day"] = day.isoformat()
+                    return summary
+    return summary
+
+
+def reparse_results(storage: Storage, start: dt.date, end: dt.date) -> dict:
+    """Rebuild clean races and runners from stored raw CSVs, with no network use.
+
+    Used after a parser fix so that Racing Post is not asked again. BSP already matched is kept.
+    """
+    from racepred.data import load_results
+
+    _, old = load_results(storage, start, end)
+    bsp = old.dropna(subset=["bsp"]).set_index(["race_id", "horse_id"])["bsp"] if len(old) else None
+    summary = {"files": 0, "races": 0, "runners": 0}
+    with recorded_run(storage, "reparse") as rec:
+        day = start
+        while day <= end:
+            for region in cfg("regions_collect"):
+                key = raw_results_key(day, region)
+                if not storage.exists(key):
+                    continue
+                races, runners = parse_results(storage.read_bytes(key))
+                if bsp is not None and len(runners):
+                    idx = pd.MultiIndex.from_frame(runners[["race_id", "horse_id"]])
+                    runners["bsp"] = runners["bsp"].fillna(
+                        pd.Series(bsp.reindex(idx).to_numpy(), index=runners.index)
+                    )
+                summary["files"] += 1
+                summary["races"] += len(races)
+                summary["runners"] += replace_races(storage, races, runners)
+            day += dt.timedelta(days=1)
+        rec.rows = summary["runners"]
+        rec.note(f"{start}..{end} files={summary['files']}")
     return summary

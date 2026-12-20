@@ -102,3 +102,24 @@ def test_settlement(storage):
     before = storage.read_bytes("paper/bets.parquet")
     assert settle(storage, DAYS[:1]) == 0
     assert storage.read_bytes("paper/bets.parquet") == before
+
+
+def test_reparse_rebuilds_from_raw_and_keeps_bsp(storage):
+    import datetime as dt
+
+    from racepred.data import load_results
+    from racepred.pipeline.ingest_results import ingest_results, reparse_results
+    from racepred.sources.fake import FakeScraper
+
+    day = dt.date(2026, 10, 3)
+    ingest_results(storage, [day], FakeScraper(), bsp_fetcher=None)
+    races, runners = load_results(storage)
+    runners = runners.copy()
+    runners["bsp"] = 4.2  # as if matched from Betfair earlier
+    from racepred.pipeline.ingest_results import replace_races
+
+    replace_races(storage, races, runners)
+    res = reparse_results(storage, day, day)
+    assert res["files"] >= 1 and res["runners"] == len(runners)
+    r2, u2 = load_results(storage)
+    assert len(r2) == len(races) and (u2["bsp"] == 4.2).all()

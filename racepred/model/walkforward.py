@@ -43,6 +43,12 @@ def _holdout_split(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
     return df[df["date"] < cut], df[df["date"] >= cut]
 
 
+def within_race_spread(scores: np.ndarray, race_ids: np.ndarray) -> float:
+    """Standard deviation of scores after removing each race's mean (what a race softmax sees)."""
+    s = pd.Series(np.asarray(scores, dtype=float))
+    return float((s - s.groupby(np.asarray(race_ids)).transform("mean")).std(ddof=0))
+
+
 def fit_stage_a(train: pd.DataFrame, code: str, algo: str) -> StageA:
     cols = code_features(train, code)
     imp = Imputer().fit(train, cols)
@@ -63,9 +69,15 @@ def fit_stage_a(train: pd.DataFrame, code: str, algo: str) -> StageA:
         tmp = GBMRanker().fit(
             imp.transform(fit_part), fit_part["race_id"].to_numpy(), fit_part["position"].to_numpy()
         )
-        tmp.fit_beta(imp.transform(hold), hold["race_id"].to_numpy(), hold["won"].to_numpy())
-        gbm.beta = tmp.beta
+        Xh, rh = imp.transform(hold), hold["race_id"].to_numpy()
+        tmp.fit_beta(Xh, rh, hold["won"].to_numpy())
     gbm.fit(imp.transform(train), train["race_id"].to_numpy(), train["position"].to_numpy())
+    if len(hold) and len(fit_part):
+        # beta was fitted for tmp's score scale; the refit on all data can have a very different one.
+        # Carry over beta x within-race spread on the held out races, not beta itself.
+        full_spread = within_race_spread(gbm.scores(Xh), rh)
+        if full_spread > 1e-12:
+            gbm.beta = tmp.beta * within_race_spread(tmp.scores(Xh), rh) / full_spread
     return StageA(code, algo, imp, gbm, {"beta": gbm.beta, **gbm.params})
 
 

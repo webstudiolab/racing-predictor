@@ -69,6 +69,21 @@ def backfill_chunk(
     typer.echo(json.dumps(run_backfill_chunk(_storage(), max_minutes=max_minutes), default=str))
 
 
+@app.command("reparse")
+def reparse(
+    start: Annotated[str, typer.Option("--start")],
+    end: Annotated[str, typer.Option("--end")],
+) -> None:
+    """Rebuild clean tables from stored raw results after a parser fix (no network)."""
+    import datetime as dt
+
+    from racepred.pipeline.ingest_results import reparse_results
+
+    typer.echo(
+        json.dumps(reparse_results(_storage(), dt.date.fromisoformat(start), dt.date.fromisoformat(end)))
+    )
+
+
 @app.command("backfill-range")
 def backfill_range(
     start: Annotated[str, typer.Option("--start")],

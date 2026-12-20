@@ -121,10 +121,22 @@ def _region(v: Any) -> str:
     return {"IE": "IRE", "UK": "GB", "ENG": "GB", "SCO": "GB", "WAL": "GB"}.get(s, s)
 
 
-def race_type_of(v: Any) -> str | None:
+NH_FLAT_NAME = re.compile(r"\b(national hunt|i?nh)\s+flat\b|\bbumper\b", re.I)
+
+
+def race_type_of(v: Any, race_name: Any = None) -> str | None:
+    """Map rpscrape's type, correcting its fallback.
+
+    rpscrape knows Racing Post type codes F, H and C only and labels anything else "NH Flat", which
+    turns all-weather flat races into bumpers. A bumper is always named as one ("National Hunt Flat",
+    "INH Flat", "NH Flat", "Bumper"), so the name decides between Flat and NH Flat.
+    """
     if _blank(v):
         return None
-    return RACE_TYPE_MAP.get(str(v).strip().lower())
+    rtype = RACE_TYPE_MAP.get(str(v).strip().lower())
+    if race_name is not None and rtype in ("NH Flat", "Flat"):
+        return "NH Flat" if NH_FLAT_NAME.search(str(race_name)) else "Flat"
+    return rtype
 
 
 def surface_of(going_raw: Any, course: Any, surface_raw: Any = None) -> str:
@@ -239,7 +251,7 @@ def parse_results(data: bytes) -> tuple[pd.DataFrame, pd.DataFrame]:
     races, runners = [], []
     for race_id, g in raw.groupby("race_id", sort=False):
         first = g.iloc[0]
-        rtype = race_type_of(first.get("type")) or "Flat"
+        rtype = race_type_of(first.get("type"), first.get("race_name")) or "Flat"
         surface = surface_of(first.get("going"), first.get("course"), first.get("surface"))
         gi = going_index(first.get("going"), surface)
         off = normalise_off(first.get("off"))
@@ -360,7 +372,7 @@ def parse_racecards(data: bytes, regions: list[str] | None = None) -> tuple[pd.D
                 region = _region(card.get("region") or region_key)
                 if wanted and region not in wanted:
                     continue
-                rtype = race_type_of(card.get("race_type")) or "Flat"
+                rtype = race_type_of(card.get("race_type"), card.get("race_name")) or "Flat"
                 surface = surface_of(card.get("going"), card.get("course"), card.get("surface"))
                 gi = going_index(card.get("going"), surface)
                 off = normalise_off(card.get("off_time"))
