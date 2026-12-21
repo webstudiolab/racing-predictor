@@ -12,17 +12,28 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def load_dotenv(path: Path | None = None) -> None:
-    """Load KEY=VALUE lines from <repo>/.env into the environment (Mac mode). Existing vars win."""
+def read_dotenv(path: Path | None = None) -> dict[str, str]:
+    """KEY=VALUE pairs from <repo>/.env, without touching the environment."""
     path = path or ROOT / ".env"
+    out: dict[str, str] = {}
     if not path.exists():
-        return
+        return out
     for line in path.read_text().splitlines():
         line = line.strip()
         if not line or line.startswith("#") or "=" not in line:
             continue
         key, value = line.split("=", 1)
-        os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
+        out[key.strip()] = value.strip().strip('"').strip("'")
+    return out
+
+
+def load_dotenv(path: Path | None = None) -> None:
+    """Load KEY=VALUE lines from <repo>/.env into the environment (Mac mode). Existing vars win.
+    RACEPRED_NO_DOTENV=1 turns it off (pytest sets it, so tests never pick up real settings)."""
+    if os.environ.get("RACEPRED_NO_DOTENV") == "1":
+        return
+    for key, value in read_dotenv(path).items():
+        os.environ.setdefault(key, value)
 
 
 @lru_cache(maxsize=1)

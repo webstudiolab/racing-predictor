@@ -1,11 +1,39 @@
 from __future__ import annotations
 
 import os
+import shutil
+import tempfile
 
 import pytest
 
+# Tests always use local storage in a temporary folder, whatever .env or the shell says.
+# R2 settings are taken out of the environment and kept only for the opt-in R2 tests
+# (RUN_R2_TESTS=1, see tests/test_storage.py), and .env is never loaded during tests.
+R2_ENV_VARS = ("R2_ACCOUNT_ID", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "R2_BUCKET")
+
+
+def _stash_r2_settings() -> dict[str, str]:
+    from racepred.config import read_dotenv
+
+    dotenv = read_dotenv()
+    stash = {k: os.environ.get(k) or dotenv.get(k, "") for k in R2_ENV_VARS}
+    for k in R2_ENV_VARS:
+        os.environ.pop(k, None)
+    return {k: v for k, v in stash.items() if v}
+
+
+R2_TEST_SETTINGS = _stash_r2_settings()
+TEST_DATA_DIR = tempfile.mkdtemp(prefix="racepred-pytest-")
+os.environ["RACEPRED_NO_DOTENV"] = "1"
 os.environ["STORAGE_BACKEND"] = "local"
+os.environ["RACEPRED_DATA_DIR"] = TEST_DATA_DIR
 os.environ.setdefault("RACEPRED_SOURCE", "fake")
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _remove_test_data_dir():
+    yield
+    shutil.rmtree(TEST_DATA_DIR, ignore_errors=True)
 
 
 @pytest.fixture()

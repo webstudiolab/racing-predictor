@@ -1,23 +1,45 @@
 from __future__ import annotations
 
+import os
+from pathlib import Path
+
 import pandas as pd
 import pytest
 
-from racepred.storage import r2_credentials_present
+from racepred.storage import get_storage
 from racepred.storage.local import LocalStorage
+from tests.conftest import R2_TEST_SETTINGS, TEST_DATA_DIR
+
+R2_TEST_PREFIX = os.environ.get("R2_TEST_PREFIX", "pytest-racepred")
+
+
+def r2_tests_enabled() -> bool:
+    return os.environ.get("RUN_R2_TESTS") == "1"
 
 
 @pytest.fixture(params=["local", "r2"])
 def backend(request, tmp_path):
     if request.param == "local":
-        return LocalStorage(tmp_path / "d")
-    if not r2_credentials_present():
-        pytest.skip("R2 credentials absent")
+        yield LocalStorage(tmp_path / "d")
+        return
+    if not r2_tests_enabled():
+        pytest.skip("R2 tests run only with RUN_R2_TESTS=1")
+    if not all(
+        R2_TEST_SETTINGS.get(k) for k in ("R2_ACCOUNT_ID", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY")
+    ):
+        pytest.fail("RUN_R2_TESTS=1 but R2 credentials are absent from the environment and .env")
     from racepred.storage.r2 import R2Storage
 
-    s = R2Storage()
-    s._test_prefix = f"pytest/{pd.Timestamp.now().value}/"
-    return s
+    s = R2Storage(
+        account_id=R2_TEST_SETTINGS["R2_ACCOUNT_ID"],
+        access_key_id=R2_TEST_SETTINGS["R2_ACCESS_KEY_ID"],
+        secret_access_key=R2_TEST_SETTINGS["R2_SECRET_ACCESS_KEY"],
+        bucket=R2_TEST_SETTINGS.get("R2_BUCKET"),
+    )
+    s._test_prefix = f"{R2_TEST_PREFIX}/{pd.Timestamp.now().value}/"
+    yield s
+    for key in s.list(s._test_prefix):
+        s.delete(key)
 
 
 def _k(s, key):
@@ -62,3 +84,25 @@ def test_local_rejects_escape(tmp_path):
     s = LocalStorage(tmp_path / "d")
     with pytest.raises(ValueError):
         s.write_bytes("../outside.txt", b"x")
+
+
+def test_pytest_always_uses_local_temp_storage():
+    from racepred.config import ROOT
+
+    s = get_storage()
+    assert isinstance(s, LocalStorage)
+    assert Path(s.root).resolve() == Path(TEST_DATA_DIR).resolve()
+    assert Path(TEST_DATA_DIR).resolve() != (ROOT / "data").resolve()
+    assert os.environ["STORAGE_BACKEND"] == "local"
+    assert not any(os.environ.get(k) for k in ("R2_ACCOUNT_ID", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY"))
+
+
+def test_dotenv_is_not_loaded_in_tests(tmp_path, monkeypatch):
+    from racepred.config import load_dotenv
+
+    env = tmp_path / ".env"
+    env.write_text("STORAGE_BACKEND=r2\nRACEPRED_TEST_ONLY_VAR=1\n")
+    monkeypatch.delenv("RACEPRED_TEST_ONLY_VAR", raising=False)
+    load_dotenv(env)
+    assert "RACEPRED_TEST_ONLY_VAR" not in os.environ
+    assert os.environ["STORAGE_BACKEND"] == "local"

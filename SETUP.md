@@ -76,4 +76,6 @@ brew install libomp                                    # LightGBM on macOS
 ```
 With no R2 keys, everything is stored under `./data`. Setting `RACEPRED_SOURCE=fake` uses synthetic data instead of Racing Post.
 
+Tests: `.venv/bin/python -m pytest -q`. pytest never reads `.env` and always uses local storage in a temporary folder that it deletes afterwards, so it never touches `./data` or the R2 bucket. The three R2 storage tests run only with `RUN_R2_TESTS=1 .venv/bin/python -m pytest -q tests/test_storage.py`. They take the R2 keys from the shell or `.env`, work under `pytest-racepred/<run>/` in the bucket (`R2_TEST_PREFIX` changes the folder), and delete what they write.
+
 Racing Post blocked this Mac with HTTP 406 after about 7 days of backfill (see DECISIONS.md, Phase 9). A blocked run stops by itself, all backfill pauses for 24 hours (even `--force` does not lift it), and it then resumes from the blocked day. Do not shorten rpscrape's pacing or raise `days_per_run` to go faster. After a parser fix, `racepred.cli reparse --start --end` rebuilds the clean tables from the stored raw files without scraping again.

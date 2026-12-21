@@ -22,6 +22,7 @@ Probe outcomes are recorded below; the block between the PROBES markers is rewri
 - `date` columns are stored as timestamp (midnight) rather than a separate date type, so DuckDB, pandas and pyarrow agree.
 - Canonical columns are defined once in `racepred/schema.py` (not in the spec layout) and every writer conforms to them.
 - EUR prize money is converted at 0.85 GBP per EUR (spec 6.2), only when the scraped value carries a € sign.
+- **Tests never use real storage.** `tests/conftest.py` sets `STORAGE_BACKEND=local`, points `RACEPRED_DATA_DIR` at a new temporary folder (deleted at the end), takes the R2 keys out of the environment and sets `RACEPRED_NO_DOTENV=1`, which makes `load_dotenv` (CLI and dashboard) do nothing, whatever `.env` or the shell says. The R2 storage tests run only with `RUN_R2_TESTS=1`, using the keys kept aside from the shell or `.env`, under `pytest-racepred/<run>/` (`R2_TEST_PREFIX` to change), and delete everything under that folder afterwards. Added after a `.env` with R2 keys made the R2 tests run against the real bucket on 2026-12-21.
 
 ## Workflows
 
