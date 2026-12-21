@@ -649,6 +649,10 @@ The app reads from R2 using a **read only** token in Streamlit secrets. Use boto
 - Table of paper bets with filters by date range and code.
 - Totals: bets, winners, strike rate, profit at captured price (level and Kelly), profit at SP, profit at BSP, ROI.
 - Cumulative profit line chart (level stakes at captured price, at SP, at BSP).
+- **Price timing** section (same filters; figures from `predict/price_timing.py`, shared with the `price-timing` command):
+  1. Per runner with a real morning card price and at least one refresh before the off: number of price changes along morning → refreshes → last pre-off price, average size of a change (%), and the move from morning to last pre-off (%). Summary: share of runners whose price changed, changes per runner, average change, average move. Snapshots at or after the off are ignored. Cards rebuilt from results (source `results_sp`) have no real morning price and are left out.
+  2. Settled (won or lost) value flag paper bets at level 1 point stakes: bets, winners, profit and ROI at the morning price, the last pre-off price (the bet's price), industry SP and Betfair SP (before commission). Each price counts only the bets that have it, so the bet counts can differ. Profit and ROI on the bets that have all four prices are shown alongside.
+  3. How many runners, races and days the price figures cover, and how many bets, races and days the profit figures cover. An amber warning when there are fewer than 200 settled value flag bets.
 
 **Horses, jockeys, trainers (`3_Horses_jockeys_trainers.py`)**
 - Search box. Horse: full run history with form score, lbs behind, RPR, TS, OR, going, distance, class, SP. Jockey and trainer: strike rate and A/E for each window, monthly trend chart, course table.
@@ -801,6 +805,7 @@ GitHub's cron starts scheduled jobs hours late, so a Cloudflare Worker starts th
 | `retrain [--full] [--force]` | Section 11.3 |
 | `predict --date YYYY-MM-DD` | Predict a past or present date with the current models |
 | `tick` | Mac mode |
+| `price-timing [--start] [--end]` | Print the Price timing figures (10.3, Value and paper bets) |
 | `status` | Print source status, last runs, backfill progress, bucket size |
 
 `--force` skips the clock gate.

@@ -9,6 +9,8 @@ import plotly.graph_objects as go
 import streamlit as st
 import ui
 
+from racepred.predict.price_timing import price_timing_report
+
 ui.setup_page("Value and paper bets")
 bets = ui.read_parquet("paper/bets.parquet")
 if bets.empty:
@@ -55,5 +57,55 @@ if n:
         colorway=["#c8a24a", "#0f1b2d", "#7a8aa0"],
     )
     st.plotly_chart(fig, width="stretch")
+ui.section("Price timing", "Morning card to the off")
+start, end = (rng[0], rng[1]) if isinstance(rng, tuple) and len(rng) == 2 else (None, None)
+rep = price_timing_report(ui.storage(), start, end, codes)
+mv, cov = rep["movement"], rep["bet_coverage"]
+if rep["warning"]:
+    ui.banner(rep["warning"], "amber")
+if mv["runners"]:
+    st.caption(
+        f"Covers {mv['runners']} runners in {mv['races']} races on {mv['days']} days with a morning card "
+        "price and at least one refresh before the off."
+    )
+    m = st.columns(4)
+    m[0].metric("Price changed", f"{mv['share_changed']:.0%} of runners")
+    m[1].metric("Changes per runner", f"{mv['changes_per_runner']:.2f}")
+    m[2].metric("Average change", f"{mv['avg_change_pct']:.1f}%")
+    m[3].metric("Average move to the off", f"{mv['avg_abs_net_move_pct']:.1f}%")
+    with st.expander("Per runner"):
+        st.dataframe(
+            rep["runners"]
+            .drop(columns=["race_id", "horse_id"])
+            .rename(
+                columns={
+                    "date": "Date",
+                    "code": "Code",
+                    "course": "Course",
+                    "off_time_london": "Off",
+                    "horse": "Horse",
+                    "morning_price": "Morning",
+                    "last_price": "Last pre-off",
+                    "refreshes": "Refreshes",
+                    "changes": "Changes",
+                    "avg_change_pct": "Avg change %",
+                    "net_move_pct": "Move %",
+                }  # fmt: skip
+            )
+            .sort_values(["Date", "Off"], ascending=False),
+            hide_index=True,
+            width="stretch",
+        )
+else:
+    st.caption("No runners yet with a morning card price and a refresh before the off.")
+st.caption(
+    f"Value flags: {cov['bets']} settled bets in {cov['races']} races on {cov['days']} days; "
+    f"{cov['bets_with_all_four']} have all four prices. Level stakes of 1 point; Betfair SP before commission."
+)
+table = rep["bets"].copy()
+for c in ("ROI", "ROI, bets with all four prices"):
+    table[c] = table[c].map(lambda x: "–" if pd.isna(x) else f"{x:.1%}")
+st.dataframe(table, hide_index=True, width="stretch")
+
 ui.section("Bets", "All paper bets")
 st.dataframe(bets.sort_values(["date", "off_time_london"], ascending=False), hide_index=True, width="stretch")

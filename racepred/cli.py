@@ -145,6 +145,18 @@ def tick() -> None:
     typer.echo(json.dumps(run_tick(_storage()), default=str))
 
 
+@app.command("price-timing")
+def price_timing(
+    start: Annotated[str | None, typer.Option("--start", help="YYYY-MM-DD")] = None,
+    end: Annotated[str | None, typer.Option("--end", help="YYYY-MM-DD")] = None,
+) -> None:
+    """Price moves from the morning card to the off, and value flag profit at each price."""
+    from racepred.predict.price_timing import format_report, price_timing_report
+
+    for line in format_report(price_timing_report(_storage(), _date(start), _date(end))):
+        typer.echo(line)
+
+
 @app.command()
 def status() -> None:
     """Print source status, last runs, backfill progress and bucket size."""
