@@ -13,7 +13,7 @@ import pandas as pd
 
 from racepred.clock import is_daily_due, is_retrain_due, london_date, now_utc
 from racepred.config import cfg
-from racepred.data import history_span_months
+from racepred.data import history_complete, history_span_months
 from racepred.features.store import build_day_features, build_hist_features, load_hist_features
 from racepred.model.evaluate import health_summary
 from racepred.model.prep import training_rows
@@ -114,6 +114,7 @@ def train_models(storage: Storage, full: bool = False, provisional: bool = False
             "train_start": str(data["date"].min().date()),
             "train_end": str(data["date"].max().date()),
             "train_races": int(data["race_id"].nunique()),
+            "history_months": int(round((data["date"].max() - data["date"].min()).days / 30.44)),
             "hyper": stage_a.hyper,
             "feature_params": params,
             "features": stage_a.features,
@@ -177,10 +178,27 @@ def run_retrain(
     provisional: bool = False,
     now: dt.datetime | None = None,
 ) -> dict:
+    """Weekly retrain. Until the backfill is done every retrain trains a provisional model on the
+    history so far (once provisional_min_months exist), so it improves as history arrives. The first
+    retrain after the backfill is done is a full one, which replaces the provisional model."""
     if not (full or force or provisional) and not is_retrain_due(now or now_utc(), storage):
         append_run(storage, "retrain", utcnow(), "skipped", 0, "not due")
         return {"status": "skipped"}
+    if not provisional and not history_complete(storage):
+        months = history_span_months(storage)
+        need = float(cfg("model", "provisional_min_months"))
+        if months < need:
+            note = f"backfill not done; {months:.1f} months of history, a provisional model needs {need:g}"
+            append_run(storage, "retrain", utcnow(), "skipped", 0, note)
+            return {"status": "skipped", "message": note}
+        provisional, full = True, False
+    elif not provisional and any(
+        (load_card(storage, c) or {}).get("provisional") for c in cfg("model", "codes")
+    ):
+        full = True
     with recorded_run(storage, "retrain") as rec:
+        if provisional:
+            rec.note("provisional: backfill not done")
         res = train_models(storage, full=full, provisional=provisional)
         rec.note(str({c: (r if isinstance(r, str) else r.get("message")) for c, r in res.items()}))
     write_heartbeat(storage)
@@ -188,10 +206,10 @@ def run_retrain(
 
 
 def _maybe_provisional(storage: Storage) -> str | None:
-    """Interim model: once 24 months of history exist and no model exists, train a provisional one."""
+    """Interim model: once provisional_min_months of history exist and no model exists, train a provisional one."""
     if any(current_version(storage, c) for c in cfg("model", "codes")):
         return None
-    if history_span_months(storage) < 24:
+    if history_span_months(storage) < float(cfg("model", "provisional_min_months")):
         return None
     train_models(storage, provisional=True)
     return "provisional model trained"

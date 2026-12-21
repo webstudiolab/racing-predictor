@@ -47,7 +47,7 @@ Optional:
 
 ## 6. What to expect
 - The backfill collects history newest first, 2 days per run every 2 hours: about 24 days a day, so about 3 months back to 2021 if Racing Post never blocks it. After a block it pauses for 24 hours and resumes from the blocked day; the Data status page shows progress and any pause.
-- Predictions start once 24 months of history exist. Until the backfill finishes, models are marked **provisional** and their health shows amber.
+- Predictions start once 6 months of history exist. Until the backfill finishes, models are marked **provisional**, retrained every week as history arrives, their health shows amber and every dashboard page shows a provisional banner.
 - When the backfill finishes, a full retrain runs on its own. After that, a retrain runs every Sunday night.
 - Racing Post racecards only carry a forecast price, not live odds. Unless The Racing API supplies prices, the dashboard says **No live price source**.
 

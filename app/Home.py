@@ -40,7 +40,10 @@ if not (api.get("available") and api.get("has_prices")):
 for code in cfg("model", "codes"):
     mc = ui.model_card(code)
     if mc is None:
-        ui.banner(f"{code.title()}: no model yet (one is trained once 24 months of history exist).", "amber")
+        ui.banner(
+            f"{code.title()}: no model yet (one is trained once {cfg('model', 'provisional_min_months')} months of history exist).",
+            "amber",
+        )
     else:
         h = "amber" if mc.get("provisional") else mc.get("health", "amber")
         prov = " Provisional model." if mc.get("provisional") else ""

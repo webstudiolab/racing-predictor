@@ -50,6 +50,7 @@ model:
     bagging_freq: 1
   walkforward_first_test_quarter: "2023Q1"   # first year after one year of training data
   health_window_months: 12
+  provisional_min_months: 6   # history needed before the first (provisional) model; provisional until the backfill is done
 
 value:
   min_ev: 0.05

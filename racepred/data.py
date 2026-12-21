@@ -6,6 +6,7 @@ import datetime as dt
 
 import pandas as pd
 
+from racepred.config import cfg
 from racepred.storage import Storage
 
 
@@ -89,6 +90,15 @@ def result_dates(storage: Storage) -> list[dt.date]:
     if races.empty:
         return []
     return sorted({d.date() for d in pd.to_datetime(races["date"])})
+
+
+def history_complete(storage: Storage) -> bool:
+    """True once the backfill is done: its state says so, or results reach back to history_start."""
+    if (storage.read_json("state/backfill.json") or {}).get("done"):
+        return True
+    dates = result_dates(storage)
+    start = dt.date.fromisoformat(cfg("history_start"))
+    return bool(dates) and dates[0] <= start + dt.timedelta(days=31)
 
 
 def history_span_months(storage: Storage) -> float:

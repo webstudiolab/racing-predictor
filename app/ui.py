@@ -56,6 +56,27 @@ def setup_page(title: str) -> None:
         f'<div class="wsl-bar"><div class="wsl-brand">Web Studio Lab</div><div class="wsl-title">{title}</div></div>',
         unsafe_allow_html=True,
     )
+    provisional_banner()
+
+
+def provisional_banner() -> None:
+    """Shown on every page while any current model is provisional (spec 10)."""
+    from racepred.config import cfg
+
+    months = []
+    for code in cfg("model", "codes"):
+        card = model_card(code)
+        if card and card.get("provisional"):
+            n = card.get("history_months")
+            if n is None and card.get("train_start") and card.get("train_end"):
+                span = dt.date.fromisoformat(card["train_end"]) - dt.date.fromisoformat(card["train_start"])
+                n = round(span.days / 30.44)
+            months.append(int(n or 0))
+    if months:
+        banner(
+            f"Provisional model trained on {max(months)} months of history. Value flags are not reliable yet.",
+            "amber",
+        )
 
 
 def section(label: str, heading: str) -> None:

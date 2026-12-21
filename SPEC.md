@@ -197,6 +197,7 @@ model:
     bagging_freq: 1
   walkforward_first_test_quarter: "2023Q1"   # first year after one year of training data
   health_window_months: 12
+  provisional_min_months: 6   # history needed before the first (provisional) model; provisional until the backfill is done
 
 value:
   min_ev: 0.05
@@ -606,7 +607,7 @@ Over the last `health_window_months` of out of sample predictions (GB races only
 The model card stores both numbers, the number of races, the calibration table (10 bins of p_final with predicted and actual win rates), and paper trade results by month at SP over the out of sample period for flagged runners.
 
 ### 9.8 Registry (`registry.py`)
-Version string: `{code}-{YYYYMMDD}-{short git sha}`. Save `model.pkl` with joblib, containing the fitted model, feature list, standardisation values, medians, chosen hyperparameters, and Stage B α and β. `current.json` points to the version in use. A new model only replaces the current one if its out of sample Stage B log loss over the health window is no worse than the current model's by more than 0.001. Otherwise keep the old one and log it.
+Version string: `{code}-{YYYYMMDD}-{short git sha}`. Save `model.pkl` with joblib, containing the fitted model, feature list, standardisation values, medians, chosen hyperparameters, and Stage B α and β. `current.json` points to the version in use. A new model only replaces the current one if its out of sample Stage B log loss over the health window is no worse than the current model's by more than 0.001. Otherwise keep the old one and log it. A provisional current model is always replaced, by a newer provisional one or by a full one, since provisional log losses come from different test periods and the newer model has more history.
 
 ## 10. Dashboard (Streamlit)
 
@@ -629,6 +630,8 @@ font = "sans serif"
 The app reads from R2 using a **read only** token in Streamlit secrets. Use boto3 to fetch Parquet into memory and DuckDB to query pandas frames. Cache reads with `st.cache_data(ttl=300)`.
 
 ### 10.3 Pages
+
+**Every page**: while any current model is provisional, an amber banner under the page title says "Provisional model trained on N months of history. Value flags are not reliable yet." N is the longest training span among the provisional model cards (`history_months`), in whole months.
 
 **Today (`Home.py`)**
 - Banner states: last daily run time, last price refresh time, model health per code (green or amber, with the plain English meaning), and a red banner if the last successful daily run is older than 26 hours or a source is marked blocked.
@@ -744,7 +747,7 @@ jobs:
 2. Run the walk forward (full on `--full` or the first ever run, otherwise only the most recent quarter added).
 3. Fit Stage A on all data, fit Stage B, write the model card, apply the replacement rule (9.8).
 
-**Interim model before backfill finishes**: once at least 24 months of history exist, `daily` trains a provisional model if none exists, with health forced to `amber` and the model card marked `provisional: true`.
+**Interim model before backfill finishes**: once at least `provisional_min_months` (6) months of history exist, `daily` trains a provisional model if none exists. Until the backfill is done (`done: true` in the backfill state, or results reaching back to `history_start`), every weekly `retrain` (and a forced one) trains a new provisional model on all history so far, so it improves as history arrives; below 6 months it is skipped and logged. Provisional models use one split (last 25% of dates held out), have health forced to `amber` and are marked `provisional: true` with `history_months` on the card. The first retrain after the backfill is done is a full one (`--full`), which replaces the provisional model.
 
 ### 11.4 Price providers (`sources/prices.py`)
 Interface: `get_prices(race_ids) -> DataFrame` matching 6.5.
@@ -838,7 +841,7 @@ Plain English, numbered steps, for a Mac. Contents:
 3. In GitHub, Settings, Secrets and variables, Actions, add `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`. Optionally `RACINGAPI_USER`, `RACINGAPI_PASS`, `RP_EMAIL`, `RP_PASSWORD`.
 4. In the Actions tab, enable workflows, then run `daily` manually once (Run workflow). Check the Data status page after step 5.
 5. Create a Streamlit Community Cloud account with GitHub, deploy `app/Home.py` from the repository, add the read only R2 keys in the app's Secrets, set Sharing to "Only specific people can view this app" and add your email.
-6. What to expect: the backfill fills history newest first, 2 days per run every 2 hours (about 24 racing days a day, so about 3 months for 2021 onwards if there are no pauses; DECISIONS.md has the figures). Predictions start as soon as 24 months exist, marked provisional.
+6. What to expect: the backfill fills history newest first, 2 days per run every 2 hours (about 24 racing days a day, so about 3 months for 2021 onwards if there are no pauses; DECISIONS.md has the figures). Predictions start as soon as 6 months exist, marked provisional, and the provisional model is retrained every week until the backfill is done.
 7. If the dashboard shows the Racing Post blocking banner: switch to Mac mode (run `mac/install_mac_mode.sh`, add the `.env`, set the Mac to stay awake on power during racing hours in System Settings, disable the `daily`, `prices` and `backfill` workflows in GitHub).
 8. GitHub emails the repository owner when a workflow fails, if notifications are on in GitHub settings.
 

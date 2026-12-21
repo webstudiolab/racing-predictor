@@ -57,12 +57,13 @@ def promote(
     storage: Storage, code: str, version: str, card: dict, tolerance: float = 0.001
 ) -> tuple[bool, str]:
     """Replace the current model only if the new Stage B log loss is no worse than current + tolerance.
-    A provisional current model is always replaced by a non provisional one."""
+    A provisional current model is always replaced: by a non provisional one, or by a newer provisional
+    one trained on more history (their log losses come from different test periods, so do not compare)."""
     cur = load_card(storage, code)
     new_ll = card.get("logloss_stage_b")
     if cur is not None and cur.get("version") != version:
         cur_ll = cur.get("logloss_stage_b")
-        provisional_upgrade = cur.get("provisional") and not card.get("provisional")
+        provisional_upgrade = bool(cur.get("provisional"))
         if (
             not provisional_upgrade
             and cur_ll is not None
