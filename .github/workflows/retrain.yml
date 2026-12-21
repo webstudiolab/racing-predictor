@@ -1,8 +1,14 @@
 name: retrain
+# The Cloudflare Worker (worker/) dispatches this on time; this GitHub schedule is a slow fallback.
 on:
   schedule:
     - cron: "41 21,22 * * 0"
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Skip the clock gate (manual runs). The Cloudflare Worker sends false."
+        type: boolean
+        default: true
 permissions:
   contents: write
 concurrency:
@@ -20,8 +26,9 @@ jobs:
       R2_BUCKET: ${{ secrets.R2_BUCKET }}
       RACINGAPI_USER: ${{ secrets.RACINGAPI_USER }}
       RACINGAPI_PASS: ${{ secrets.RACINGAPI_PASS }}
-      # Manual runs (workflow_dispatch) skip the clock gate.
-      FORCE_FLAG: ${{ github.event_name == 'workflow_dispatch' && '--force' || '' }}
+      # Manual runs (workflow_dispatch, force defaults to true) skip the clock gate. The Cloudflare
+      # Worker dispatches with force=false, so its runs still pass the Python clock gates.
+      FORCE_FLAG: ${{ github.event_name == 'workflow_dispatch' && format('{0}', inputs.force) != 'false' && '--force' || '' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

@@ -12,3 +12,9 @@ __pycache__/
 .streamlit/secrets.toml
 *.egg-info/
 .DS_Store
+
+# Cloudflare Worker build and local secrets
+worker/.wrangler/
+worker/node_modules/
+worker/.dev.vars
+.dev.vars

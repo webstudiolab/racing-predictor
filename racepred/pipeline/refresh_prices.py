@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import datetime as dt
 
+import pandas as pd
+
 from racepred.clock import london_date, now_utc, races_due_for_refresh
+from racepred.config import cfg
 from racepred.data import load_cards
 from racepred.pipeline.ingest_cards import price_snapshot_key
 from racepred.sources.prices import PriceProvider, choose_provider
 from racepred.sources.rpscrape_runner import ScrapeError, Scraper, get_scraper
-from racepred.status import record_source, recorded_run
+from racepred.status import append_run, read_runs, record_source, recorded_run, utcnow
 from racepred.storage import Storage
 
 
@@ -63,7 +66,30 @@ def refresh_prices(
     }
 
 
+def last_refresh_within(storage: Storage, now: dt.datetime, minutes: float) -> pd.Timestamp | None:
+    """Start time of an ok refresh-prices run in the last `minutes`, if any."""
+    runs = read_runs(storage)
+    if runs.empty:
+        return None
+    ok = runs[(runs["job"] == "refresh-prices") & (runs["status"] == "ok")]
+    if ok.empty:
+        return None
+    last = pd.to_datetime(ok["started_utc"], utc=True).max()
+    t = pd.Timestamp(now)
+    t = t.tz_localize("UTC") if t.tzinfo is None else t.tz_convert("UTC")
+    return last if t - pd.Timedelta(minutes=minutes) < last <= t else None
+
+
 def run_refresh(storage: Storage, force: bool = False, now: dt.datetime | None = None) -> dict:
+    """Without --force, skip if a refresh ran in the last refresh_min_gap_minutes. The Worker and the
+    fallback schedules can both start one; this keeps it to one refresh per 15 minute slot."""
+    if not force:
+        gap = float(cfg("schedule", "refresh_min_gap_minutes"))
+        last = last_refresh_within(storage, now or now_utc(), gap)
+        if last is not None:
+            msg = f"a refresh ran at {last.isoformat()}, within {gap:g} minutes"
+            append_run(storage, "refresh-prices", utcnow(), "skipped", 0, msg)
+            return {"status": "skipped", "message": msg}
     with recorded_run(storage, "refresh-prices") as rec:
         res = refresh_prices(storage, now=now, force=force)
         rec.status = "skipped" if res["status"] == "skipped" else "ok"

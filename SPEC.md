@@ -35,7 +35,7 @@ Success is measured by **log loss against the market** and **paper trade profit*
 | History start | 2021-01-01. 2021 is used only to warm up rolling features. Training starts 2022-01-01. (Cut from 2015 after Racing Post blocked bulk scraping; see DECISIONS.md.) |
 | Models | Two separate model sets: `flat` (Flat turf and all weather) and `jumps` (Hurdle, Chase, NH Flat) |
 | Daily run | 08:00 Europe/London |
-| Price refresh | Every 15 minutes during racing hours, refreshing races that start within the next 35 minutes. Each refresh asks Racing Post only for those races: one meetings request plus one racecard page per due race |
+| Price refresh | Every 15 minutes during racing hours (started by a Cloudflare Worker, 11.6), refreshing races that start within the next 35 minutes. Each refresh asks Racing Post only for those races: one meetings request plus one racecard page per due race |
 | Retrain | Weekly, Sunday night |
 | Staking display | Level stakes (1 point) and quarter Kelly on a notional £1,000 bank, capped at 2% of bank per bet. Paper only. |
 | Timezone handling | All timestamps stored in UTC. All scheduling logic uses Europe/London via `zoneinfo`. |
@@ -156,12 +156,14 @@ schedule:
   daily_hour_london: 8
   racing_window_london: ["10:00", "22:30"]
   refresh_lookahead_minutes: 35
+  refresh_min_gap_minutes: 10
   retrain_weekday: 6          # Sunday, Monday is 0
 
 backfill:
   order: "newest_first"       # newest month first, days in date order within a month
   days_per_run: 2             # at most 2 racing dates (GB and IRE) per run
   min_hours_between_runs: 2   # matches the backfill.yml schedule; also limits Mac mode's 15 minute tick
+  gap_tolerance_minutes: 10   # a run up to 10 minutes early still counts as 2 hours on (runner start-up varies)
   block_pause_hours: 24       # after any block (HTTP 406 or other), all backfill waits this long
   max_runtime_minutes: 30
 
@@ -709,7 +711,9 @@ jobs:
       - run: python -m racepred.cli daily
 ```
 
-`prices.yml`: same structure, cron `"2,17,32,47 9-22 * * *"`, concurrency group `racepred-live`, timeout 15, command `python -m racepred.cli refresh-prices`.
+`prices.yml`: same structure but **no GitHub schedule** (GitHub's cron started jobs hours late); the Cloudflare Worker (11.6) dispatches it. Concurrency group `racepred-live`, timeout 15, command `python -m racepred.cli refresh-prices`.
+
+Every workflow has a `workflow_dispatch` boolean input `force`, default `true`: a manual run from the Actions tab adds `--force` and runs straight away. The Worker dispatches with `force: false`, so its runs pass through the Python clock gates. The GitHub schedules of `daily`, `backfill` and `retrain` stay as a slow fallback.
 
 `backfill.yml`: cron `"23 */2 * * *"`, concurrency group `racepred-backfill`, timeout 45, command `python -m racepred.cli backfill-chunk`. Exits 0 immediately when `state/backfill.json` has `done: true` or a block pause is in force.
 
@@ -728,7 +732,7 @@ jobs:
 6. Append a run row. On any source failure update `state/sources.json`.
 
 **`refresh-prices`**:
-1. If no races are due, record skipped and exit.
+1. Without `--force`, if an `ok` refresh started in the last `refresh_min_gap_minutes` (10), record skipped and exit. If no races are due, record skipped and exit.
 2. Fetch prices from the active PriceProvider (11.4) for due races only. Store a snapshot. Record the number of Racing Post requests in the run row.
 3. Re-run prediction for those races only (features are already built), `run_kind = refresh`. Update `latest.parquet`.
 
@@ -771,6 +775,19 @@ If rpscrape fails `consecutive_failures_for_block` times in a row on dates that 
 - The repository lives on the owner's Mac at `~/Developer/racing-predictor`. Mac mode scripts work out the repository folder from their own location, never from a hard coded path.
 - `mac/install_mac_mode.sh` creates a virtual environment in `<repo>/.venv`, installs requirements, writes the repository's absolute path into the plist, copies the plist to `~/Library/LaunchAgents/`, loads it with `launchctl bootstrap gui/$(id -u)`, and prints the steps for adding R2 credentials to `<repo>/.env`.
 - When Mac mode is used, the owner disables the matching GitHub workflows from the Actions tab (SETUP.md explains).
+
+
+### 11.6 Cloudflare Worker scheduler (`worker/`)
+GitHub's cron starts scheduled jobs hours late, so a Cloudflare Worker starts them through the GitHub `workflow_dispatch` API (`POST /repos/{repo}/actions/workflows/{file}/dispatches`, body `{"ref": "main", "inputs": {"force": "false"}}`).
+- One cron trigger, every 15 minutes: `7,22,37,52 * * * *` (UTC). Each tick works out the Europe/London time and dispatches:
+  - `daily.yml` at 08:07;
+  - `prices.yml` on every tick from 10:00 to 22:30 (`racing_window_london`);
+  - `backfill.yml` at :37 past every odd hour (every 2 hours, never with `daily`);
+  - `retrain.yml` on Sunday at 22:07, and 23:07 as a retry.
+- The Python clock gates (11.1) stay and check again when each job starts. The backfill gap allows `backfill.gap_tolerance_minutes` (10) of runner start-up jitter.
+- The GitHub token is the Worker secret `GITHUB_TOKEN` (a fine-grained token for this repository only, with Actions read and write), never stored in the repository. The repository and branch are plain Worker variables in `worker/wrangler.toml`.
+- Each dispatch is logged as one JSON line (`event: dispatch`); a GitHub API error, network error or missing token is logged with `console.error` (`event: github_error`, status and the first 500 characters of the response). Workers Logs are enabled (`[observability]`).
+- Tests: `node --test worker/test/*.test.js` (also run in `ci.yml`).
 
 ## 12. CLI (`racepred/cli.py`, Typer)
 

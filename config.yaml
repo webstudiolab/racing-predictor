@@ -8,12 +8,14 @@ schedule:
   daily_hour_london: 8
   racing_window_london: ["10:00", "22:30"]
   refresh_lookahead_minutes: 35
+  refresh_min_gap_minutes: 10   # refresh-prices skips (unless --force) if one refreshed this recently
   retrain_weekday: 6          # Sunday, Monday is 0
 
 backfill:
   order: "newest_first"       # newest month first, days in date order within a month
   days_per_run: 2             # at most 2 racing dates (GB and IRE) per run
   min_hours_between_runs: 2   # matches the backfill.yml schedule; also limits Mac mode's 15 minute tick
+  gap_tolerance_minutes: 10   # a run up to 10 minutes early still counts as 2 hours on (runner start-up varies)
   block_pause_hours: 24       # after any block (HTTP 406 or other), all backfill waits this long
   max_runtime_minutes: 30
 

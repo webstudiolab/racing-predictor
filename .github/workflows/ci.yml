@@ -22,3 +22,5 @@ jobs:
             echo "Tracked data or secret files found"; exit 1
           fi
       - run: pytest -q
+      - name: Worker tests (Cloudflare scheduler)
+        run: node --test worker/test/*.test.js

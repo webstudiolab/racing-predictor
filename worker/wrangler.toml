@@ -1,0 +1,18 @@
+# Cloudflare Worker that starts the GitHub workflows on time (GitHub's own cron runs hours late).
+# Deploy steps: SETUP.md, "Cloudflare Worker scheduler". The GitHub token is a Worker secret
+# (npx wrangler secret put GITHUB_TOKEN) and is never stored in this repository.
+name = "racepred-scheduler"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+
+[triggers]
+# One trigger, every 15 minutes (UTC; the Worker converts to Europe/London). Minutes 7, 22, 37, 52
+# so the 08:07 daily run falls on a tick.
+crons = ["7,22,37,52 * * * *"]
+
+[vars]
+GITHUB_REPO = "webstudiolab/racing-predictor"
+GITHUB_REF = "main"
+
+[observability]
+enabled = true

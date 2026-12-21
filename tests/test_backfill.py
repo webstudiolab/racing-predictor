@@ -113,6 +113,16 @@ def test_runs_closer_than_the_gap_are_skipped_unless_forced(storage, short_histo
     assert res["days"] == ["2026-10-03", "2026-10-04"]
 
 
+def test_gap_allows_runner_start_up_jitter_but_keeps_mac_ticks_at_two_hours(storage, short_history):
+    s = Counting()
+    bf.backfill_chunk(storage, scraper=s, now=NOW)
+    # Mac mode's tick 1 h 45 m later is still too early.
+    assert bf.backfill_chunk(storage, scraper=s, now=NOW + 1.75 * H)["status"] == "skipped"
+    # A Worker dispatch whose runner starts 2 minutes earlier than last time still runs.
+    res = bf.backfill_chunk(storage, scraper=s, now=NOW + 2 * H - dt.timedelta(minutes=2))
+    assert res["days"] == ["2026-10-03", "2026-10-04"]
+
+
 def test_time_budget_still_stops_a_run(storage, short_history):
     res = bf.backfill_chunk(storage, scraper=Counting(), max_minutes=1.5, clock=FakeClock(60), now=NOW)
     assert res["days"] == ["2026-10-01"]

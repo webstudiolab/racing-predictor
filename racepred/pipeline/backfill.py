@@ -129,10 +129,11 @@ def backfill_chunk(
             **pause,
         }
     gap = dt.timedelta(hours=float(cfg("backfill", "min_hours_between_runs")))
+    slack = dt.timedelta(minutes=float(cfg("backfill", "gap_tolerance_minutes") or 0))
     if (
         not force
         and state.get("last_run_utc")
-        and now - dt.datetime.fromisoformat(state["last_run_utc"]) < gap
+        and now - dt.datetime.fromisoformat(state["last_run_utc"]) < gap - slack
     ):
         return {"status": "skipped", "message": f"last run {state['last_run_utc']}, next after {gap}"}
     scraper = scraper or get_scraper()

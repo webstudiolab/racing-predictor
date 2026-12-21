@@ -31,9 +31,36 @@ Optional:
 
 ## 4. Start the workflows
 1. Open the **Actions** tab and enable workflows if GitHub asks.
-2. Choose **daily → Run workflow**. Manual runs skip the time check and run straight away. The first manual run also records whether Racing Post can be reached from GitHub's servers (Probe F).
-3. You can also start **backfill** by hand. After that it runs every two hours on its own.
+2. Choose **daily → Run workflow** (leave **force** ticked). Manual runs skip the time check and run straight away. The first manual run also records whether Racing Post can be reached from GitHub's servers (Probe F).
+3. You can also start **backfill** by hand. After that the Cloudflare Worker (section 4a) starts it every two hours.
 4. Check the **Data status** page once step 5 is done.
+
+## 4a. Cloudflare Worker scheduler
+GitHub's own schedules start jobs hours late, so a small Cloudflare Worker (`worker/`) starts them on time: the price refresh every 15 minutes from 10:00 to 22:30, daily at 08:07, backfill every 2 hours and retrain on Sunday night, all in London time. The price refresh has no GitHub schedule, so **prices only refresh once the Worker is deployed**. Daily, backfill and retrain keep a slow GitHub schedule as a fallback.
+
+1. **Make a GitHub token.** On GitHub go to **Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token**:
+   - Name: `racepred-scheduler`. Pick an expiry and note the date; the Worker stops dispatching when it expires.
+   - Repository access: **Only select repositories →** this repository.
+   - Permissions → Repository permissions → **Actions: Read and write**. Nothing else.
+   - Generate it and copy it. GitHub shows it once.
+2. **Log in to Cloudflare** (a free account is enough). It opens a browser:
+   ```bash
+   cd worker
+   npx wrangler login
+   ```
+3. **Store the token as a Worker secret.** Paste it when asked; it goes to Cloudflare only, never into the repository:
+   ```bash
+   npx wrangler secret put GITHUB_TOKEN
+   ```
+   If wrangler asks to create the Worker `racepred-scheduler` first, answer yes.
+4. **Deploy:**
+   ```bash
+   npx wrangler deploy
+   ```
+   It should list the trigger `7,22,37,52 * * * *` and the variables `GITHUB_REPO` and `GITHUB_REF`.
+5. **Check it.** Run `npx wrangler tail` and wait for the next tick (:07, :22, :37 or :52 past the hour). Each tick logs one JSON line: `"event":"dispatch"` with status 204 for each workflow started, or `"event":"github_error"` with GitHub's reply. Logs are also in the Cloudflare dashboard under **Workers & Pages → racepred-scheduler → Logs**. In GitHub's **Actions** tab, Worker runs show as *workflow_dispatch* runs. Outside racing hours most ticks dispatch nothing, and a job that is not due ends quickly with "not due".
+
+To change the token later, run `npx wrangler secret put GITHUB_TOKEN` again. To stop the Worker, run `npx wrangler delete`, or remove the trigger in the Cloudflare dashboard.
 
 ## 5. Dashboard (Streamlit Community Cloud)
 1. Sign in to Streamlit Community Cloud with your GitHub account.

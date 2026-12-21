@@ -27,7 +27,7 @@ Probe outcomes are recorded below; the block between the PROBES markers is rewri
 
 ## Workflows
 
-- **workflow_dispatch passes `--force`** (owner's instruction): every workflow command adds `--force` when `github.event_name == 'workflow_dispatch'`, so manual runs skip the clock gate. `backfill-chunk --force` skips the 2 hour gap between backfill runs; it never lifts a block pause.
+- **workflow_dispatch passes `--force`** (owner's instruction): every workflow has a boolean `force` input, default `true`, and adds `--force` when it is not false, so manual runs from the Actions tab skip the clock gate. The Cloudflare Worker also uses workflow_dispatch but sends `force: false`, so its runs keep the Python clock gates as a second check (owner's instruction for the Worker). `backfill-chunk --force` skips the 2 hour gap between backfill runs; it never lifts a block pause.
 
 ## Features
 
@@ -74,6 +74,23 @@ Racing Post blocked bulk scraping (HTTP 406 after 7 days of backfill, Phase 9 be
   - Requests for the morning card, counted the same way (`tests/test_rp_due_cards.py`, stub client): 20 December **29 before, 17 after** (1 + 16 GB races; the 12 Hong Kong and Japan races are no longer fetched). On a busy Saturday like 5 September it is 1 + 46 GB + 8 IRE = **55** after; the day's foreign races are not known, so the before figure is at least 55.
 - **Provisional model from 6 months** (was 24). `model.provisional_min_months: 6`. Until the backfill is done, every weekly retrain (and a forced one) trains a new provisional model on all the history so far; below 6 months the retrain is skipped and its run row says why. "Backfill done" means `done: true` in `state/backfill.json`, or results that reach back to within a month of `history_start` (so a history loaded with `backfill-range` also counts). A newer provisional model always replaces the current provisional one: the log losses come from different 25% hold-outs, so comparing them would say little, and the newer one has seen more history. The first retrain after the backfill is done runs as `--full` and replaces the provisional model. Health stays forced to amber while a model is provisional (model card, predictions, Today and Model health pages). Every dashboard page shows the amber banner "Provisional model trained on N months of history. Value flags are not reliable yet.", with N the longest training span among the provisional model cards (new card field `history_months`; older cards fall back to train_start and train_end).
 - **Data status page** shows days collected out of the total, the next day to scrape, the last run, the pace and the days to finish, and a red notice with the pause end, the blocked day and the block message while a pause is in force.
+
+## Cloudflare Worker scheduler (2026-12-21)
+
+GitHub's cron started scheduled jobs hours late, which made the 15 minute price refresh useless. `worker/` is a Cloudflare Worker that dispatches the workflows through the GitHub API.
+
+- **One trigger, `7,22,37,52 * * * *`.** Cloudflare cron is UTC; the Worker converts each tick's scheduled time to Europe/London with `Intl`, so GMT and BST both work. The ticks are at :07, :22, :37 and :52 so that 08:07 is one of them.
+- **What each tick dispatches:**
+  - `daily` at 08:07 London.
+  - `prices` on every tick between 10:00 and 22:30, so 50 ticks a day, 10:07 to 22:22. The window is copied from `racing_window_london`.
+  - `backfill` at :37 past odd London hours. That is every 2 hours, 12 a day, and never at the same time as `daily`. Each GitHub run is a separate machine, so this keeps the morning card and a backfill from scraping at once.
+  - `retrain` on Sunday at 22:07, with 23:07 as a retry. `is_retrain_due` allows one ok run a week.
+- **force=false from the Worker** (see Workflows above), so `is_daily_due`, the racing window, the backfill gap and `is_retrain_due` all still apply.
+- **Prices schedule removed; daily, backfill and retrain schedules kept** as a slow fallback. A late fallback run is turned away by the Python gate.
+- **refresh-prices skips if an ok refresh started in the last 10 minutes** (`schedule.refresh_min_gap_minutes`), unless `--force`. Skipped runs do not count, so a refresh that found no races does not hold up the next one.
+- **Backfill gap tolerance of 10 minutes** (`backfill.gap_tolerance_minutes`). A Worker dispatch exactly 2 hours after the last one can start a minute or two earlier than the last runner did, which would have read as 1 h 59 m and skipped every other run. Mac mode's 15 minute tick still waits the full 2 hours, because its 1 h 45 m tick is still too early.
+- **Token:** the Worker secret `GITHUB_TOKEN`, never in the repository. Use a fine-grained personal access token limited to this repository, with **Actions: Read and write** and nothing else. A 204 response is success. Anything else is logged with `console.error`, with the status and the first 500 characters of GitHub's reply; the token is never logged. The repository and branch are plain variables in `wrangler.toml`.
+- **Tests:** `worker/test/schedule.test.js`, run by Node's built-in test runner, needs no npm packages. It covers London time in winter and summer, one daily run at 08:07, 50 price ticks, 12 backfill ticks, retrain only on Sunday night, the request sent to GitHub, error logging, and that the token is never logged. CI runs it after pytest. `wrangler deploy --dry-run` builds it: 3.8 KiB.
 
 ## Phase 9 acceptance run on real data (2026-12-20)
 
