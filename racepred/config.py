@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import os
-from functools import lru_cache
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -36,11 +36,32 @@ def load_dotenv(path: Path | None = None) -> None:
         os.environ.setdefault(key, value)
 
 
-@lru_cache(maxsize=1)
+_cache: dict[str, Any] = {"key": None, "config": None}
+_lock = threading.Lock()
+
+
 def get_config() -> dict[str, Any]:
-    path = Path(os.environ.get("RACEPRED_CONFIG", ROOT / "config.yaml"))
-    with open(path) as f:
-        return yaml.safe_load(f)
+    """config.yaml, re-read whenever its path or modification time changes.
+
+    A long-running process (the Streamlit dashboard) keeps working after a git pull
+    changes config.yaml, instead of holding the copy it loaded at start-up."""
+    path = Path(os.environ.get("RACEPRED_CONFIG", ROOT / "config.yaml")).resolve()
+    stat = path.stat()
+    key = (str(path), stat.st_mtime_ns, stat.st_size)
+    with _lock:
+        if _cache["key"] != key:
+            with open(path) as f:
+                _cache["config"] = yaml.safe_load(f)
+            _cache["key"] = key
+        return _cache["config"]
+
+
+def _clear_config_cache() -> None:
+    with _lock:
+        _cache["key"] = _cache["config"] = None
+
+
+get_config.cache_clear = _clear_config_cache  # type: ignore[attr-defined]
 
 
 def cfg(*keys: str) -> Any:
