@@ -23,6 +23,8 @@ In the repository go to **Settings → Secrets and variables → Actions → New
 - `R2_SECRET_ACCESS_KEY` (from the read and write token)
 - `R2_BUCKET` set to `racepred`
 
+All four are required. In GitHub Actions the jobs never fall back to local storage: if any of them is missing, every job fails at once with `Missing R2 secret: <name>`, before it contacts Racing Post.
+
 Optional:
 - `RACINGAPI_USER` and `RACINGAPI_PASS`: a free account at The Racing API. If its free cards include prices, they become the live price source.
 - `RP_EMAIL` and `RP_PASSWORD`: not used. The current rpscrape version has no Racing Post login (see DECISIONS.md).

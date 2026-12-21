@@ -26,6 +26,14 @@ def _date(s: str | None) -> dt.date | None:
 @app.callback()
 def _main() -> None:
     load_dotenv()
+    from racepred.storage import StorageConfigError, require_r2_in_actions
+
+    # Before any job runs, so a run with a missing secret makes no Racing Post request.
+    try:
+        require_r2_in_actions()
+    except StorageConfigError as e:
+        typer.echo(f"::error title=R2 storage::{e}", err=True)
+        raise typer.Exit(code=1) from None
 
 
 @app.command()

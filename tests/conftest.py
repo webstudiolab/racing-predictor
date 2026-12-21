@@ -25,6 +25,7 @@ def _stash_r2_settings() -> dict[str, str]:
 R2_TEST_SETTINGS = _stash_r2_settings()
 TEST_DATA_DIR = tempfile.mkdtemp(prefix="racepred-pytest-")
 os.environ["RACEPRED_NO_DOTENV"] = "1"
+os.environ.pop("GITHUB_ACTIONS", None)  # CI runs pytest in Actions; tests set it themselves when needed
 os.environ["STORAGE_BACKEND"] = "local"
 os.environ["RACEPRED_DATA_DIR"] = TEST_DATA_DIR
 os.environ.setdefault("RACEPRED_SOURCE", "fake")
