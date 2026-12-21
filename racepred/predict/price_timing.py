@@ -26,7 +26,7 @@ PATH_COLS = [
     "morning_price", "last_price", "refreshes", "changes", "avg_change_pct", "net_move_pct",
 ]  # fmt: skip
 BASES = [
-    ("Morning price", "pnl_morning"),
+    ("Morning price (Racing Post forecast)", "pnl_morning"),
     ("Last pre-off price", "pnl_level_price"),
     ("Industry SP", "pnl_level_sp"),
     ("Betfair SP", "pnl_level_bsp"),

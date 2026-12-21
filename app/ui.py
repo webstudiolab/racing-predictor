@@ -79,6 +79,39 @@ def provisional_banner() -> None:
         )
 
 
+# Where a price came from, as shown on the dashboard. Card prices are Racing Post's forecast SP.
+FORECAST = "Racing Post forecast"
+PRICE_SOURCE_LABELS = {
+    "rpscrape_card": FORECAST,
+    "results_sp": "SP (date rebuilt from results)",
+    "racingapi": "The Racing API",
+    "betfair_exchange": "Betfair Exchange",
+}
+
+
+def price_source_label(source) -> str:
+    if source is None or (isinstance(source, float) and pd.isna(source)) or source is pd.NA:
+        return "–"
+    return PRICE_SOURCE_LABELS.get(str(source), str(source))
+
+
+def all_forecast(sources: pd.Series) -> bool:
+    """True if every known price source in `sources` is the Racing Post forecast."""
+    known = sources.dropna().astype(str)
+    return len(known) > 0 and bool((known == "rpscrape_card").all())
+
+
+def add_price_columns(show: pd.DataFrame, price: pd.Series, sources: pd.Series) -> pd.DataFrame:
+    """A 'Price (Racing Post forecast)' column when every price is the forecast, else 'Price' plus
+    a 'Price from' column naming each runner's source."""
+    if all_forecast(sources):
+        show[f"Price ({FORECAST})"] = price.to_numpy()
+    else:
+        show["Price"] = price.to_numpy()
+        show["Price from"] = [price_source_label(s) for s in sources]
+    return show
+
+
 def section(label: str, heading: str) -> None:
     st.markdown(
         f'<div class="wsl-label">{label}</div><div class="wsl-heading">{heading}</div>',

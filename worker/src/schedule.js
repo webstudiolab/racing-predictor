@@ -7,6 +7,9 @@ export const DAILY_AT = "08:07";
 export const BACKFILL_MINUTE = 37; // odd London hours, every 2 hours, away from daily and the :07 ticks
 export const RETRAIN_HOURS = [22, 23]; // Sunday night; the second tick is a retry, the gate allows one run
 export const TICK_MINUTES = 15;
+// Live price refresh is off (config.yaml price_refresh_enabled: false): Racing Post's forecast prices
+// barely move, so refreshing them only costs requests. Set to true (and redeploy) to dispatch prices.yml.
+export const PRICES_ENABLED = false;
 
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
@@ -36,11 +39,11 @@ const toMin = (s) => {
 const tickCovers = (hhmm, target) => hhmm >= target && hhmm < target + TICK_MINUTES;
 
 // Workflow files to dispatch at `date` (the tick's scheduled time).
-export function workflowsFor(date) {
+export function workflowsFor(date, { prices = PRICES_ENABLED } = {}) {
   const t = londonParts(date);
   const out = [];
   if (tickCovers(t.hhmm, toMin(DAILY_AT))) out.push("daily.yml");
-  if (t.hhmm >= toMin(RACING_WINDOW[0]) && t.hhmm <= toMin(RACING_WINDOW[1])) out.push("prices.yml");
+  if (prices && t.hhmm >= toMin(RACING_WINDOW[0]) && t.hhmm <= toMin(RACING_WINDOW[1])) out.push("prices.yml");
   if (t.hour % 2 === 1 && tickCovers(t.minute, BACKFILL_MINUTE)) out.push("backfill.yml");
   if (t.weekday === 0 && RETRAIN_HOURS.includes(t.hour) && tickCovers(t.minute, 7)) out.push("retrain.yml");
   return out;

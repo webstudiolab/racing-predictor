@@ -17,7 +17,9 @@ def _ok_refresh_at(storage, t):
     append_run(storage, "refresh-prices", pd.Timestamp(t), "ok", 3, "")
 
 
-def _refresh_calls(monkeypatch):
+def _refresh_calls(monkeypatch, enabled=True):
+    real = rp.cfg
+    monkeypatch.setattr(rp, "cfg", lambda *k: enabled if k == ("price_refresh_enabled",) else real(*k))
     calls = []
     monkeypatch.setattr(
         rp, "refresh_prices", lambda st, now=None, force=False: calls.append(force) or {"status": "ok"}
@@ -60,3 +62,29 @@ def test_force_runs_straight_away(storage, monkeypatch):
     _ok_refresh_at(storage, NOW - dt.timedelta(minutes=1))
     assert rp.run_refresh(storage, now=NOW, force=True)["status"] == "ok"
     assert calls == [True]
+
+
+def test_refresh_is_off_in_config():
+    assert cfg("price_refresh_enabled") is False
+
+
+def test_disabled_refresh_records_skip_and_makes_no_request(storage, monkeypatch):
+    calls = _refresh_calls(monkeypatch, enabled=False)
+    for force in (False, True):
+        res = rp.run_refresh(storage, now=NOW, force=force)
+        assert res["status"] == "skipped" and "price_refresh_enabled: false" in res["message"]
+    assert calls == []
+    runs = read_runs(storage)
+    assert list(runs["status"]) == ["skipped", "skipped"]
+    assert runs["message"].str.contains("disabled").all()
+
+
+def test_disabled_refresh_never_builds_a_scraper(storage, monkeypatch):
+    """The real refresh_prices is not reached, so no scraper or provider is created."""
+
+    def boom(*a, **k):
+        raise AssertionError("a Racing Post request was attempted")
+
+    monkeypatch.setattr("racepred.pipeline.refresh_prices.get_scraper", boom)
+    monkeypatch.setattr("racepred.pipeline.refresh_prices.choose_provider", boom)
+    assert rp.run_refresh(storage, now=NOW, force=True)["status"] == "skipped"

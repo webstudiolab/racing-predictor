@@ -35,7 +35,7 @@ Success is measured by **log loss against the market** and **paper trade profit*
 | History start | 2021-01-01. 2021 is used only to warm up rolling features. Training starts 2022-01-01. (Cut from 2015 after Racing Post blocked bulk scraping; see DECISIONS.md.) |
 | Models | Two separate model sets: `flat` (Flat turf and all weather) and `jumps` (Hurdle, Chase, NH Flat) |
 | Daily run | 08:00 Europe/London |
-| Price refresh | Every 15 minutes during racing hours (started by a Cloudflare Worker, 11.6), refreshing races that start within the next 35 minutes. Each refresh asks Racing Post only for those races: one meetings request plus one racecard page per due race |
+| Price refresh | **Off for now** (`price_refresh_enabled: false`): Racing Post's forecast prices barely move, so refreshing them only costs requests. When on: every 15 minutes during racing hours (started by a Cloudflare Worker, 11.6), refreshing races that start within the next 35 minutes. Each refresh asks Racing Post only for those races: one meetings request plus one racecard page per due race |
 | Retrain | Weekly, Sunday night |
 | Staking display | Level stakes (1 point) and quarter Kelly on a notional £1,000 bank, capped at 2% of bank per bet. Paper only. |
 | Timezone handling | All timestamps stored in UTC. All scheduling logic uses Europe/London via `zoneinfo`. |
@@ -151,6 +151,8 @@ train_start: "2022-01-01"
 regions_collect: ["gb", "ire"]
 regions_predict: ["gb"]
 timezone: "Europe/London"
+
+price_refresh_enabled: false   # live price refresh off; refresh-prices records a skipped run and exits
 
 schedule:
   daily_hour_london: 8
@@ -360,6 +362,7 @@ One row per runner whose **final** prediction before the off (the last predictio
 |---|---|
 | race_id, horse_id, date, course, off_time_london, horse | |
 | p_final, price, ev, stake_level, stake_kelly | float32 |
+| price_source | string: where `price` came from (`rpscrape_card` = Racing Post forecast, `results_sp`, `racingapi`, ...) |
 | result | string: `pending`, `won`, `lost`, `void` (non runner) |
 | sp_decimal, bsp | float32 |
 | pnl_level_price, pnl_kelly_price | float32: settled at the captured price |
@@ -635,8 +638,10 @@ The app reads from R2 using a **read only** token in Streamlit secrets. Use boto
 
 **Every page**: while any current model is provisional, an amber banner under the page title says "Provisional model trained on N months of history. Value flags are not reliable yet." N is the longest training span among the provisional model cards (`history_months`), in whole months.
 
+**Price labels (every page)**: prices from the racecard are Racing Post's forecast SP, not live odds. A price column is headed "Price (Racing Post forecast)" when every price in it came from the card; otherwise it is "Price" with a "Price from" column naming each source. Paper bet totals and the profit chart say "at Racing Post forecast" when every settled bet's price came from the card, and "at bet price" otherwise. The Price timing morning price is "Morning price (Racing Post forecast)".
+
 **Today (`Home.py`)**
-- Banner states: last daily run time, last price refresh time, model health per code (green or amber, with the plain English meaning), and a red banner if the last successful daily run is older than 26 hours or a source is marked blocked.
+- Banner states: last daily run time, last price refresh time (or, while `price_refresh_enabled` is false, "Live price refresh: off. Prices are the Racing Post forecast from the morning card."), model health per code (green or amber, with the plain English meaning), and a red banner if the last successful daily run is older than 26 hours or a source is marked blocked.
 - Date picker (default today, London).
 - One expandable block per GB race in off time order: off time, course, race name, class, distance, going, runners.
 - Runner table columns: horse, jockey, trainer, draw, weight, OR, model %, market %, fair odds, price, price age (minutes), EV %, value flag, level stake, quarter Kelly stake (£). Sorted by model % descending.
@@ -649,7 +654,7 @@ The app reads from R2 using a **read only** token in Streamlit secrets. Use boto
 - Table of paper bets with filters by date range and code.
 - Totals: bets, winners, strike rate, profit at captured price (level and Kelly), profit at SP, profit at BSP, ROI.
 - Cumulative profit line chart (level stakes at captured price, at SP, at BSP).
-- **Price timing** section (same filters; figures from `predict/price_timing.py`, shared with the `price-timing` command):
+- **Price timing** section, shown even when there are no paper bets yet (same filters; figures from `predict/price_timing.py`, shared with the `price-timing` command):
   1. Per runner with a real morning card price and at least one refresh before the off: number of price changes along morning → refreshes → last pre-off price, average size of a change (%), and the move from morning to last pre-off (%). Summary: share of runners whose price changed, changes per runner, average change, average move. Snapshots at or after the off are ignored. Cards rebuilt from results (source `results_sp`) have no real morning price and are left out.
   2. Settled (won or lost) value flag paper bets at level 1 point stakes: bets, winners, profit and ROI at the morning price, the last pre-off price (the bet's price), industry SP and Betfair SP (before commission). Each price counts only the bets that have it, so the bet counts can differ. Profit and ROI on the bets that have all four prices are shown alongside.
   3. How many runners, races and days the price figures cover, and how many bets, races and days the profit figures cover. An amber warning when there are fewer than 200 settled value flag bets.
@@ -736,6 +741,7 @@ Every workflow has a `workflow_dispatch` boolean input `force`, default `true`: 
 6. Append a run row. On any source failure update `state/sources.json`.
 
 **`refresh-prices`**:
+0. If `price_refresh_enabled` is false, record a skipped run ("price refresh disabled") and exit before any request, even with `--force`.
 1. Without `--force`, if an `ok` refresh started in the last `refresh_min_gap_minutes` (10), record skipped and exit. If no races are due, record skipped and exit.
 2. Fetch prices from the active PriceProvider (11.4) for due races only. Store a snapshot. Record the number of Racing Post requests in the run row.
 3. Re-run prediction for those races only (features are already built), `run_kind = refresh`. Update `latest.parquet`.
@@ -785,7 +791,7 @@ If rpscrape fails `consecutive_failures_for_block` times in a row on dates that 
 GitHub's cron starts scheduled jobs hours late, so a Cloudflare Worker starts them through the GitHub `workflow_dispatch` API (`POST /repos/{repo}/actions/workflows/{file}/dispatches`, body `{"ref": "main", "inputs": {"force": "false"}}`).
 - One cron trigger, every 15 minutes: `7,22,37,52 * * * *` (UTC). Each tick works out the Europe/London time and dispatches:
   - `daily.yml` at 08:07;
-  - `prices.yml` on every tick from 10:00 to 22:30 (`racing_window_london`);
+  - `prices.yml` on every tick from 10:00 to 22:30 (`racing_window_london`), but only when `PRICES_ENABLED` in `worker/src/schedule.js` is true. It is false while `price_refresh_enabled` is false, so prices are not dispatched;
   - `backfill.yml` at :37 past every odd hour (every 2 hours, never with `daily`);
   - `retrain.yml` on Sunday at 22:07, and 23:07 as a retry.
 - The Python clock gates (11.1) stay and check again when each job starts. The backfill gap allows `backfill.gap_tolerance_minutes` (10) of runner start-up jitter.

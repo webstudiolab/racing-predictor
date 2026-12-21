@@ -44,9 +44,12 @@ show = pd.DataFrame(
     {
         "Horse": t["horse"], "Jockey": t["jockey"], "Trainer": t["trainer"], "Draw": t["draw"], "OR": t["or_rating"],
         "Model %": (t["p_final"].astype(float) * 100).round(1), "Market %": (t["p_market"].astype(float) * 100).round(1),
-        "Price": t["price"], "EV %": (t["ev"].astype(float) * 100).round(1), "Value": t["value_flag"].fillna(False).astype(bool),
+        "EV %": (t["ev"].astype(float) * 100).round(1), "Value": t["value_flag"].fillna(False).astype(bool),
     }
 )  # fmt: skip
+show = ui.add_price_columns(
+    show, t["price"], t["price_source"] if "price_source" in t else pd.Series([None] * len(t))
+)
 if len(result):
     show["Finished"] = t["position"].astype("Int64").astype(str).where(t["position"].notna(), t["status"])
     show["SP"] = t["sp_decimal"]

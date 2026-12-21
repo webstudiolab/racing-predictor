@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { runTick } from "../src/index.js";
-import { londonParts, workflowsFor } from "../src/schedule.js";
+import { PRICES_ENABLED, londonParts, workflowsFor } from "../src/schedule.js";
 
 const at = (iso) => new Date(iso);
 // Every tick of one UTC day: minutes 7, 22, 37, 52.
@@ -10,7 +10,7 @@ const ticks = (day) => {
   for (let h = 0; h < 24; h++) for (const m of [7, 22, 37, 52]) out.push(new Date(`${day}T${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:00Z`));
   return out;
 };
-const count = (day, wf) => ticks(day).filter((t) => workflowsFor(t).includes(wf));
+const count = (day, wf, opts) => ticks(day).filter((t) => workflowsFor(t, opts).includes(wf));
 
 test("London time follows GMT in winter and BST in summer", () => {
   assert.deepEqual(londonParts(at("2026-12-21T08:07:00Z")).hhmm, 8 * 60 + 7);
@@ -25,12 +25,19 @@ test("daily once a day at 08:07 London, winter and summer", () => {
   }
 });
 
-test("prices every tick from 10:07 to 22:22 London only", () => {
-  const runs = count("2026-12-21", "prices.yml");
+test("prices.yml is not dispatched while the live price refresh is off", () => {
+  assert.equal(PRICES_ENABLED, false);
+  assert.equal(count("2026-12-21", "prices.yml").length, 0);
+  assert.equal(count("2026-07-06", "prices.yml").length, 0);
+});
+
+test("when turned back on: prices every tick from 10:07 to 22:22 London only", () => {
+  const on = { prices: true };
+  const runs = count("2026-12-21", "prices.yml", on);
   assert.equal(runs.length, 50); // 10:07 .. 22:22 is 50 quarter hours
   assert.equal(runs[0].toISOString().slice(11, 16), "10:07");
   assert.equal(runs.at(-1).toISOString().slice(11, 16), "22:22");
-  const summer = count("2026-07-06", "prices.yml");
+  const summer = count("2026-07-06", "prices.yml", on);
   assert.equal(summer[0].toISOString().slice(11, 16), "09:07"); // 10:07 BST
 });
 
@@ -59,7 +66,7 @@ test("dispatch posts force=false with the token and logs GitHub errors", async (
   const calls = [];
   const fake = async (url, init) => {
     calls.push({ url, init });
-    return url.includes("prices.yml")
+    return url.includes("daily.yml")
       ? new Response(null, { status: 204 })
       : new Response('{"message":"Bad credentials"}', { status: 401 });
   };
@@ -69,13 +76,16 @@ test("dispatch posts force=false with the token and logs GitHub errors", async (
   console.log = (s) => logs.push(["log", s]);
   console.error = (s) => logs.push(["error", s]);
   try {
-    // 11:37 London in winter: prices and backfill.
-    const res = await runTick(Date.parse("2026-12-21T11:37:00Z"), env, fake);
-    assert.deepEqual(res.map((r) => [r.workflow, r.ok, r.status]), [["prices.yml", true, 204], ["backfill.yml", false, 401]]);
+    // 08:07 London: daily (accepted) and, at 11:37, backfill (GitHub refuses the token).
+    const res = [
+      ...(await runTick(Date.parse("2026-12-21T08:07:00Z"), env, fake)),
+      ...(await runTick(Date.parse("2026-12-21T11:37:00Z"), env, fake)),
+    ];
+    assert.deepEqual(res.map((r) => [r.workflow, r.ok, r.status]), [["daily.yml", true, 204], ["backfill.yml", false, 401]]);
   } finally {
     [console.log, console.error] = orig;
   }
-  assert.equal(calls[0].url, "https://api.github.com/repos/owner/repo/actions/workflows/prices.yml/dispatches");
+  assert.equal(calls[0].url, "https://api.github.com/repos/owner/repo/actions/workflows/daily.yml/dispatches");
   assert.equal(calls[0].init.headers.Authorization, "Bearer t0ken");
   assert.deepEqual(JSON.parse(calls[0].init.body), { ref: "main", inputs: { force: "false" } });
   assert.equal(logs[0][0], "log");

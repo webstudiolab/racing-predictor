@@ -25,7 +25,10 @@ last_daily = last_ok("daily")
 last_refresh = last_ok("refresh-prices")
 c1, c2 = st.columns(2)
 c1.markdown(f"**Last daily run:** {ui.to_london(last_daily)}")
-c2.markdown(f"**Last price refresh:** {ui.to_london(last_refresh)}")
+if cfg("price_refresh_enabled"):
+    c2.markdown(f"**Last price refresh:** {ui.to_london(last_refresh)}")
+else:
+    c2.markdown(f"**Live price refresh:** off. Prices are the {ui.FORECAST} from the morning card.")
 if last_daily is None or utcnow() - pd.Timestamp(last_daily) > pd.Timedelta(hours=26):
     ui.banner("The last successful daily run is more than 26 hours old.", "red")
 if any(v.get("blocked") for k, v in sources.items() if k.startswith("rpscrape")):
@@ -93,9 +96,13 @@ for _, r in gb.iterrows():
                 "Horse": t["horse"], "Jockey": t["jockey"], "Trainer": t["trainer"], "Draw": t["draw"],
                 "Weight (lb)": t["weight_lbs"], "OR": t["or_rating"],
                 "Model %": (t["p_final"].astype(float) * 100).round(1), "Market %": (t["p_market"].astype(float) * 100).round(1),
-                "Fair odds": t["fair_odds"].astype(float).round(2), "Price": t["price"], "Price age (min)": t["price_age"],
+                "Fair odds": t["fair_odds"].astype(float).round(2),
                 "EV %": (t["ev"].astype(float) * 100).round(1), "Value": t["value_flag"].fillna(False).astype(bool),
                 "Level stake": t["stake_level"], "Quarter Kelly (£)": t["stake_kelly"].astype(float).round(2),
             }
-        ).sort_values("Model %", ascending=False)  # fmt: skip
+        )  # fmt: skip
+        src = t["price_source"] if "price_source" in t else pd.Series([None] * len(t))
+        show = ui.add_price_columns(show, t["price"], src)
+        show["Price age (min)"] = t["price_age"].to_numpy()
+        show = show.sort_values("Model %", ascending=False)
         st.dataframe(ui.highlight_value(show), hide_index=True, width="stretch")

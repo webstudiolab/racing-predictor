@@ -150,9 +150,9 @@ def test_bet_profit_at_each_price_with_counts(priced):
     )
     rep = price_timing_report(priced)
     t = rep["bets"].set_index("Price")
-    assert t.loc["Morning price", "Bets"] == 3 and t.loc["Morning price", "Profit (pts)"] == pytest.approx(
-        1.0
-    )
+    assert t.loc["Morning price (Racing Post forecast)", "Bets"] == 3 and t.loc[
+        "Morning price (Racing Post forecast)", "Profit (pts)"
+    ] == pytest.approx(1.0)
     assert t.loc["Last pre-off price", "Bets"] == 3
     assert t.loc["Last pre-off price", "Profit (pts)"] == pytest.approx(1.0)
     assert t.loc["Industry SP", "Profit (pts)"] == pytest.approx(0.5)
@@ -245,6 +245,23 @@ def test_page_shows_price_timing_section(priced, monkeypatch, fresh_streamlit_ca
     assert "Value flags: 1 settled bets in 1 races on 1 days" in captions
     tables = [d.value for d in at.dataframe]
     assert any(
-        list(t.get("Price", [])) == ["Morning price", "Last pre-off price", "Industry SP", "Betfair SP"]
+        list(t.get("Price", []))
+        == ["Morning price (Racing Post forecast)", "Last pre-off price", "Industry SP", "Betfair SP"]
         for t in tables
     )
+
+
+def test_page_shows_price_timing_with_no_paper_bets(priced, monkeypatch, fresh_streamlit_caches):
+    from streamlit.testing.v1 import AppTest
+
+    from racepred.config import ROOT
+
+    monkeypatch.setenv("RACEPRED_DATA_DIR", str(priced.root))
+    monkeypatch.syspath_prepend(str(ROOT / "app"))
+    at = AppTest.from_file(str(ROOT / "app/pages/2_Value_and_paper_bets.py"), default_timeout=120)
+    at.run()
+    assert not at.exception, [e.message for e in at.exception]
+    assert any("No paper bets yet" in i.value for i in at.info)
+    html = " ".join(m.value for m in at.markdown)
+    assert "Price timing" in html and "Only 0 settled value flag bets" in html
+    assert "Covers 3 runners in 1 races on 1 days" in " ".join(c.value for c in at.caption)

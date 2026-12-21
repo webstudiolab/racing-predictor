@@ -13,7 +13,7 @@ from racepred.storage import Storage
 PAPER_KEY = "paper/bets.parquet"
 PAPER_COLS = [
     "race_id", "horse_id", "date", "course", "off_time_london", "horse", "code",
-    "p_final", "price", "ev", "stake_level", "stake_kelly",
+    "p_final", "price", "price_source", "ev", "stake_level", "stake_kelly",
     "result", "sp_decimal", "bsp",
     "pnl_level_price", "pnl_kelly_price", "pnl_level_sp", "pnl_level_bsp", "settled_utc",
 ]  # fmt: skip
@@ -21,17 +21,22 @@ PAPER_COLS = [
 
 def read_bets(storage: Storage) -> pd.DataFrame:
     df = storage.read_parquet_or_empty(PAPER_KEY)
-    return df if len(df) else pd.DataFrame(columns=PAPER_COLS)
+    return df.reindex(columns=PAPER_COLS) if len(df) else pd.DataFrame(columns=PAPER_COLS)
 
 
 def _write(storage: Storage, df: pd.DataFrame) -> None:
-    df = df[PAPER_COLS].sort_values(["race_id", "horse_id"], kind="mergesort").reset_index(drop=True)
+    # reindex: bets written before price_source existed get it empty.
+    df = (
+        df.reindex(columns=PAPER_COLS)
+        .sort_values(["race_id", "horse_id"], kind="mergesort")
+        .reset_index(drop=True)
+    )
     for c in ["p_final", "price", "ev", "stake_level", "stake_kelly", "sp_decimal", "bsp",
               "pnl_level_price", "pnl_kelly_price", "pnl_level_sp", "pnl_level_bsp"]:  # fmt: skip
         df[c] = pd.to_numeric(df[c], errors="coerce").astype("float32")
     df["date"] = pd.to_datetime(df["date"])
     df["settled_utc"] = pd.to_datetime(df["settled_utc"], utc=True)
-    for c in ["course", "off_time_london", "horse", "code", "result"]:
+    for c in ["course", "off_time_london", "horse", "code", "result", "price_source"]:
         df[c] = df[c].astype("string")
     storage.write_parquet(PAPER_KEY, df)
 

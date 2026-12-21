@@ -82,7 +82,12 @@ def last_refresh_within(storage: Storage, now: dt.datetime, minutes: float) -> p
 
 def run_refresh(storage: Storage, force: bool = False, now: dt.datetime | None = None) -> dict:
     """Without --force, skip if a refresh ran in the last refresh_min_gap_minutes. The Worker and the
-    fallback schedules can both start one; this keeps it to one refresh per 15 minute slot."""
+    fallback schedules can both start one; this keeps it to one refresh per 15 minute slot.
+    With price_refresh_enabled false, record a skipped run and stop before any request (even forced)."""
+    if not cfg("price_refresh_enabled"):
+        msg = "price refresh disabled (price_refresh_enabled: false)"
+        append_run(storage, "refresh-prices", utcnow(), "skipped", 0, msg)
+        return {"status": "skipped", "message": msg}
     if not force:
         gap = float(cfg("schedule", "refresh_min_gap_minutes"))
         last = last_refresh_within(storage, now or now_utc(), gap)

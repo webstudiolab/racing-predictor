@@ -4,6 +4,11 @@ regions_collect: ["gb", "ire"]
 regions_predict: ["gb"]
 timezone: "Europe/London"
 
+# Live price refresh (refresh-prices). Off: Racing Post's forecast prices barely move during the day,
+# so refreshing them only costs Racing Post requests. When false, refresh-prices records a skipped
+# run and exits before any request, even with --force.
+price_refresh_enabled: false
+
 schedule:
   daily_hour_london: 8
   racing_window_london: ["10:00", "22:30"]

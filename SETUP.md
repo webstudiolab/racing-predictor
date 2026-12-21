@@ -36,7 +36,7 @@ Optional:
 4. Check the **Data status** page once step 5 is done.
 
 ## 4a. Cloudflare Worker scheduler
-GitHub's own schedules start jobs hours late, so a small Cloudflare Worker (`worker/`) starts them on time: the price refresh every 15 minutes from 10:00 to 22:30, daily at 08:07, backfill every 2 hours and retrain on Sunday night, all in London time. The price refresh has no GitHub schedule, so **prices only refresh once the Worker is deployed**. Daily, backfill and retrain keep a slow GitHub schedule as a fallback.
+GitHub's own schedules start jobs hours late, so a small Cloudflare Worker (`worker/`) starts them on time: daily at 08:07, backfill every 2 hours and retrain on Sunday night, all in London time. The live price refresh is **off** for now (`price_refresh_enabled: false` in `config.yaml`, and `PRICES_ENABLED = false` in `worker/src/schedule.js`), because Racing Post's forecast prices barely move. To turn it back on, set both to true, then run `npx wrangler deploy` from `worker/`. It then runs every 15 minutes from 10:00 to 22:30; it has no GitHub schedule. Daily, backfill and retrain keep a slow GitHub schedule as a fallback.
 
 1. **Make a GitHub token.** On GitHub go to **Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token**:
    - Name: `racepred-scheduler`. Pick an expiry and note the date; the Worker stops dispatching when it expires.
